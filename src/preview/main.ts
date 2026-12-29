@@ -162,7 +162,7 @@ async function start(): Promise<void> {
   if (params.has("seed")) seedInput.value = params.get("seed")!;
 
   const response = await fetch(manifestUrl);
-  if (!response.ok) throw new Error(`Could not load ${manifestUrl} (${response.status}). Run npm run generate first.`);
+  if (!response.ok) throw new Error(`Could not load ${manifestUrl} (${response.status}). Run pnpm generate first.`);
   const manifest = (await response.json()) as Manifest;
   const loadSheet = createSheetLoader(manifestUrl);
   for (const direction of manifest.directions) directionSelect.add(new Option(direction, direction));

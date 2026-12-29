@@ -1,39 +1,38 @@
 run:
   - name: verify:typecheck
-    command: npm
+    command: pnpm
     args:
       - run
       - typecheck
     quiet: true
   - name: verify:lint
-    command: npm
+    command: pnpm
     args:
       - run
       - lint
     quiet: true
   - name: verify:lint:fix
-    command: npm
+    command: pnpm
     args:
       - run
       - lint:fix
     quiet: true
   - name: verify:knip
-    command: npm
+    command: pnpm
     args:
       - run
       - knip
     quiet: true
   - name: verify:test
-    command: npm
+    command: pnpm
     args:
       - test
     quiet: true
   - name: dev
-    command: npm
+    command: pnpm
     args:
       - run
       - dev
-      - --
       - --host
     server: true
     port: 5173

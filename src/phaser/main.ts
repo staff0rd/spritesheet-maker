@@ -284,7 +284,7 @@ async function start(): Promise<void> {
   const params = new URLSearchParams(location.search);
   const manifestUrl = new URL(params.get("manifest") ?? "/out/manifest.json", location.href);
   const response = await fetch(manifestUrl);
-  if (!response.ok) throw new Error(`Could not load ${manifestUrl} (${response.status}). Run npm run generate first.`);
+  if (!response.ok) throw new Error(`Could not load ${manifestUrl} (${response.status}). Run pnpm generate first.`);
   const manifest = (await response.json()) as Manifest;
   for (const name of ["walk", "idle"]) {
     if (!manifest.animations[name]) throw new Error(`Manifest has no ${name} animation`);

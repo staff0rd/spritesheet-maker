@@ -2,6 +2,7 @@
   "name": "spritesheet-maker",
   "version": "1.0.0",
   "private": true,
+  "packageManager": "pnpm@12.21.0",
   "description": "Procedural 3D-to-2D layered character spritesheet generator",
   "repository": {
     "type": "git",
