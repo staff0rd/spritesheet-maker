@@ -1,5 +1,4 @@
 import type { Point } from "../core/layout";
-import { CLIPS, type Pose } from "../scene/animation";
 import { FLOOR_HEIGHT, type Floor, type GridPoint, LEVEL_COUNT, stairBoxes, STAIRWELL, type StairBox, toGrid } from "../phaser/crowd";
 
 const STAIRS: StairBox[][] = Array.from({ length: LEVEL_COUNT - 1 }, (_, level) => {
@@ -44,15 +43,4 @@ export function headingYaw(floor: Floor, from: Point, to: Point): number | undef
 export function turnToward(current: number, target: number, maxStep: number): number {
   const delta = Math.atan2(Math.sin(target - current), Math.cos(target - current));
   return Math.abs(delta) <= maxStep ? target : current + Math.sign(delta) * maxStep;
-}
-
-interface Clip {
-  fps: number;
-  poses: readonly Pose[];
-}
-
-export function clip(name: string): Clip {
-  const found = CLIPS.find((candidate) => candidate.name === name);
-  if (!found) throw new Error(`No ${name} clip`);
-  return found;
 }

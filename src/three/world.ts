@@ -1,6 +1,6 @@
 import { DEFAULT_CAPTURE_CONFIG } from "../core/config";
 import type { Point } from "../core/layout";
-import { toGrid, type Floor, type GridPoint } from "../phaser/crowd";
+import { toGrid, toScreen, type Floor, type GridPoint } from "../phaser/crowd";
 
 export interface WorldPoint {
   x: number;
@@ -24,4 +24,9 @@ export function gridToWorld(floor: Floor, { u, v }: GridPoint, z = 0): WorldPoin
 
 export function screenToWorld(floor: Floor, point: Point, z = 0): WorldPoint {
   return gridToWorld(floor, toGrid(floor, point), z);
+}
+
+export function worldToScreen(floor: Floor, { x, z }: Pick<WorldPoint, "x" | "z">): Point {
+  const scale = unitsPerGrid(floor);
+  return toScreen(floor, { u: x / scale + 0.5, v: z / scale + 0.5 });
 }

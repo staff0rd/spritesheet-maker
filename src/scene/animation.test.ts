@@ -1,6 +1,6 @@
 import { Vector3 } from "three";
 import { describe, expect, it } from "vitest";
-import { applyPose, blendPose, CLIPS, sheetFrames, strideLength } from "./animation";
+import { applyPose, blendPose, clipPose, CLIPS, findClip, SCOOT_DISTANCE, scootTravel, sheetFrames, strideLength } from "./animation";
 import { bodyShape, BONES, createRig, DEFAULT_BODY_PARAMS, type Rig, SIDES } from "./rig";
 
 const walk = CLIPS.find((clip) => clip.name === "walk")!;
@@ -87,5 +87,77 @@ describe("strideLength", () => {
     const stride = strideLength(shape);
     expect(stride).toBeGreaterThan(1);
     expect(strideLength(bodyShape({ ...DEFAULT_BODY_PARAMS, height: 1.2 }))).toBeCloseTo(stride * 1.2);
+  });
+});
+
+describe("sitting", () => {
+  const sit = findClip("sit");
+  const seated = findClip("seated");
+
+  it("stays out of the sprite sheets", () => {
+    expect(CLIPS.map(({ name }) => name)).toEqual(["idle", "walk"]);
+  });
+
+  it("plays once from standing to seated without wrapping", () => {
+    expect(clipPose(sit, 0).thighLeft![0]).toBe(0);
+    expect(clipPose(sit, 1).thighLeft![0]).toBeCloseTo(seated.poses[0].thighLeft![0]);
+    expect(clipPose(sit, 1.5)).toEqual(clipPose(sit, 1));
+    expect(clipPose(sit, -1)).toEqual(clipPose(sit, 0));
+  });
+
+  it("keeps the feet flat and still while the hips sink back", () => {
+    const rig = createRig(shape);
+    const ankle = () => rig.bones.footLeft.getWorldPosition(new Vector3());
+    applyPose(rig, clipPose(sit, 0));
+    rig.root.updateMatrixWorld(true);
+    const start = ankle();
+    let hips = Infinity;
+    for (let cycle = 0; cycle <= 1; cycle += 0.05) {
+      applyPose(rig, clipPose(sit, cycle));
+      for (const height of soles(rig)) expect(height).toBeCloseTo(0);
+      expect(ankle().distanceTo(start)).toBeLessThan(1e-6);
+      const { y } = rig.bones.hips.position;
+      expect(y).toBeLessThanOrEqual(hips + 1e-9);
+      hips = y;
+    }
+    expect(rig.bones.hips.position.z).toBeLessThan(-0.3);
+  });
+
+  it("pushes the chair in with feet that stay put while it moves", () => {
+    const rig = createRig(shape);
+    const scoot = findClip("scoot");
+    const ankles = (cycle: number, clip = scoot) => {
+      applyPose(rig, clipPose(clip, cycle));
+      rig.root.updateMatrixWorld(true);
+      return SIDES.map(({ foot }) => rig.bones[foot].getWorldPosition(new Vector3()).z + (clip === scoot ? scootTravel(cycle) : SCOOT_DISTANCE));
+    };
+    const segments = scoot.poses.length - 1;
+    let moved = 0;
+    for (let index = 0; index < segments; index++) {
+      const [from, to] = [index / segments, (index + 1) / segments];
+      const travel = scootTravel(to) - scootTravel(from);
+      if (travel < 1e-9) continue;
+      moved += travel;
+      const start = ankles(from);
+      for (const t of [0.25, 0.5, 0.75, 1]) {
+        const now = ankles(from + (to - from) * t);
+        for (const foot of [0, 1]) expect(Math.abs(now[foot] - start[foot])).toBeLessThan(0.004);
+      }
+    }
+    expect(moved).toBeCloseTo(SCOOT_DISTANCE);
+    expect(ankles(1, findClip("settle"))[0] - ankles(0)[0]).toBeCloseTo(SCOOT_DISTANCE);
+  });
+
+  it("joins each clip of a visit to the next without a jump", () => {
+    const rig = createRig(shape);
+    const joints = (name: string, cycle: number) => {
+      applyPose(rig, clipPose(findClip(name), cycle));
+      rig.root.updateMatrixWorld(true);
+      return BONES.map((bone) => rig.bones[bone].getWorldPosition(new Vector3()));
+    };
+    for (const [from, to] of [["reach", "haul"], ["sit", "scoot"], ["scoot", "settle"], ["settle", "seated"]]) {
+      const [end, start] = [joints(from, 1), joints(to, 0)];
+      for (const index of BONES.keys()) expect(end[index].distanceTo(start[index]), `${from} to ${to}`).toBeLessThan(0.01);
+    }
   });
 });

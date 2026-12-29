@@ -36,6 +36,16 @@ describe("PoseLibrary", () => {
     expect(a.mesh.skeleton).not.toBe(walking);
   });
 
+  it("holds the last frame of a clip that plays once", () => {
+    const { show, mesh } = walker(new PoseLibrary());
+    show("sit", 1);
+    const last = mesh.skeleton;
+    show("sit", 1.4);
+    expect(mesh.skeleton).toBe(last);
+    show("sit", 0);
+    expect(mesh.skeleton).not.toBe(last);
+  });
+
   it("does not recompute a pose when the renderer updates it", () => {
     const { show, mesh } = walker(new PoseLibrary());
     show("walk", 0.1);

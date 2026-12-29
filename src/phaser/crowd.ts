@@ -75,6 +75,8 @@ export function facingFor(dx: number, dy: number): Direction | undefined {
 export interface Floor {
   halfWidth: number;
   halfHeight: number;
+  /** Ground-level areas people walk around. */
+  furniture?: readonly GridBox[];
 }
 
 export const LEVEL_COUNT = 3;
@@ -145,7 +147,7 @@ export function pillarDepth(floor: Floor, level: number, { u1, v1 }: GridBox): n
   return depthFor(level, toScreen(floor, { u: u1, v: v1 }).y);
 }
 
-function obstacles(level: number): GridBox[] {
+function obstacles(floor: Floor, level: number): GridBox[] {
   const blocked = pillars(level).map(({ u0, u1, v0, v1 }) => ({
     u0: u0 - PILLAR_CLEARANCE,
     u1: u1 + PILLAR_CLEARANCE,
@@ -153,7 +155,7 @@ function obstacles(level: number): GridBox[] {
     v1: v1 + PILLAR_CLEARANCE,
   }));
   if (level > 0) return blocked;
-  return [{ u0: -Infinity, u1: STAIRWELL.width, v0: STAIRWELL.back, v1: STAIRWELL.front }, ...blocked];
+  return [{ u0: -Infinity, u1: STAIRWELL.width, v0: STAIRWELL.back, v1: STAIRWELL.front }, ...blocked, ...(floor.furniture ?? [])];
 }
 
 export function onLevel(floor: Floor, level: number, point: Point): boolean {
@@ -161,7 +163,7 @@ export function onLevel(floor: Floor, level: number, point: Point): boolean {
   const epsilon = 1e-9;
   if (u < -epsilon || v < -epsilon || u > 1 + epsilon || v > 1 + epsilon) return false;
   if (level > 0 && (u > UPPER_SIZE + epsilon || v > UPPER_SIZE + epsilon)) return false;
-  return !obstacles(level).some((box) => u >= box.u0 && u <= box.u1 && v >= box.v0 && v <= box.v1);
+  return !obstacles(floor, level).some((box) => u >= box.u0 && u <= box.u1 && v >= box.v0 && v <= box.v1);
 }
 
 export function pickLevel(random: Random): number {
@@ -197,7 +199,7 @@ function segmentHits(a: GridPoint, b: GridPoint, box: GridBox): boolean {
 export function pathClear(floor: Floor, level: number, from: Point, to: Point): boolean {
   const a = toGrid(floor, from);
   const b = toGrid(floor, to);
-  return !obstacles(level).some((box) => segmentHits(a, b, box));
+  return !obstacles(floor, level).some((box) => segmentHits(a, b, box));
 }
 
 export interface StairBox {

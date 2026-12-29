@@ -1,8 +1,9 @@
 import { DetachedBindMode, Skeleton, SkinnedMesh } from "three";
-import { applyPose, blendPose, CLIPS } from "../scene/animation";
+import { applyPose, clipPose, clipSeconds, findClip } from "../scene/animation";
 import { type BodyShape, BONES, createRig, type Rig } from "../scene/rig";
 
 export const FRAMES_PER_CYCLE = 48;
+const FRAMES_PER_SECOND = 60;
 
 /** Keeps the matrices it was built with, so three uploads them to the GPU once instead of every frame. */
 class FrozenSkeleton extends Skeleton {
@@ -16,14 +17,24 @@ class FrozenSkeleton extends Skeleton {
 }
 
 function freeze(shape: BodyShape, clip: string, frame: number): Skeleton {
-  const { poses } = CLIPS.find(({ name }) => name === clip)!;
   const rig = createRig(shape);
-  applyPose(rig, blendPose(poses, frame / FRAMES_PER_CYCLE));
+  applyPose(rig, clipPose(findClip(clip), frame / framesIn(clip)));
   rig.root.scale.setScalar(1);
   rig.root.updateMatrixWorld(true);
   const skeleton = new FrozenSkeleton(BONES.map((name) => rig.bones[name]), rig.skeleton.boneInverses);
   skeleton.update();
   return skeleton;
+}
+
+/** Clips that play once move against the furniture, so they get a frame for every screen refresh. */
+function framesIn(clip: string): number {
+  const found = findClip(clip);
+  return found.once ? Math.ceil(clipSeconds(found) * FRAMES_PER_SECOND) : FRAMES_PER_CYCLE;
+}
+
+function frameAt(clip: string, cycle: number): number {
+  if (findClip(clip).once) return Math.round(Math.min(1, Math.max(0, cycle)) * framesIn(clip));
+  return Math.floor((((cycle % 1) + 1) % 1) * FRAMES_PER_CYCLE) % FRAMES_PER_CYCLE;
 }
 
 /** Every frame of every clip per body, shared by the whole crowd. */
@@ -40,7 +51,7 @@ export class PoseLibrary {
     this.skeletons.set(body, poses);
     for (const mesh of meshes) mesh.bindMode = DetachedBindMode;
     return (clip, cycle) => {
-      const frame = Math.floor((((cycle % 1) + 1) % 1) * FRAMES_PER_CYCLE) % FRAMES_PER_CYCLE;
+      const frame = frameAt(clip, cycle);
       const key = `${clip}:${frame}`;
       const skeleton = poses.get(key) ?? freeze(rig.shape, clip, frame);
       poses.set(key, skeleton);
