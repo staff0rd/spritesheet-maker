@@ -1,12 +1,5 @@
-import { Group } from "three";
-
-export type Profile = readonly (readonly [radius: number, y: number])[];
-
-export interface Segment {
-  length: number;
-  top: number;
-  bottom: number;
-}
+import { Bone, Group, Skeleton } from "three";
+import type { Vec3 } from "./sculpt/fields";
 
 export type BodyParams = {
   height: number;
@@ -17,138 +10,111 @@ export type BodyParams = {
 
 export const DEFAULT_BODY_PARAMS: BodyParams = { height: 1, build: 1, shoulders: 1, hips: 1 };
 
-export const TORSO_SEGMENTS = 24;
-export const LIMB_SEGMENTS = 16;
-
 export interface BodyShape {
   height: number;
   build: number;
-  torso: Profile;
-  torsoDepth: number;
-  waistY: number;
-  hip: { x: number; y: number };
-  thigh: Segment;
-  shin: Segment;
-  foot: { width: number; height: number; depth: number; y: number; z: number };
-  shoulder: { x: number; y: number; splay: number };
-  upperArm: Segment;
-  forearm: Segment;
-  handRadius: number;
-  neck: { radius: number; y: number; height: number };
-  skull: { radius: number; y: number; scale: readonly [number, number, number] };
+  chestWidth: number;
+  hipWidth: number;
+  shoulder: Vec3;
+  elbow: Vec3;
+  wrist: Vec3;
+  hip: Vec3;
+  knee: Vec3;
+  ankle: Vec3;
+  heel: Vec3;
+  toe: Vec3;
 }
 
 export function bodyShape({ height, build, shoulders, hips }: BodyParams): BodyShape {
+  const chestWidth = build * shoulders;
   const hipWidth = build * hips;
-  const shoulderWidth = build * shoulders;
-  const hipY = 0.92;
-  const thigh = { length: 0.46, top: 0.085 * build, bottom: 0.065 * build };
-  const shin = { length: 0.42, top: 0.06 * build, bottom: 0.045 * build };
-  const footHeight = 0.06;
-
+  const shoulderX = 0.175 * chestWidth;
+  const legX = 0.1 * hipWidth;
   return {
     height,
     build,
-    torso: [
-      [0, 0.86],
-      [0.16 * hipWidth, 0.86],
-      [0.175 * hipWidth, 0.95],
-      [0.155 * build, 1.08],
-      [0.19 * shoulderWidth, 1.36],
-      [0.2 * shoulderWidth, 1.47],
-      [0.13 * shoulderWidth, 1.55],
-      [0, 1.56],
-    ],
-    torsoDepth: 0.6,
-    waistY: 1.07,
-    hip: { x: 0.1 * hipWidth, y: hipY },
-    thigh,
-    shin,
-    foot: {
-      width: 0.1 * build,
-      height: footHeight,
-      depth: 0.22,
-      y: -(hipY - thigh.length) + footHeight / 2,
-      z: 0.05,
-    },
-    shoulder: { x: 0.23 * shoulderWidth, y: 1.44, splay: 0.08 },
-    upperArm: { length: 0.3, top: 0.055 * build, bottom: 0.045 * build },
-    forearm: { length: 0.27, top: 0.045 * build, bottom: 0.035 * build },
-    handRadius: 0.045,
-    neck: { radius: 0.052 * build, y: 1.56, height: 0.12 },
-    skull: { radius: 0.12, y: 1.7, scale: [0.9, 1.05, 1] },
+    chestWidth,
+    hipWidth,
+    shoulder: [shoulderX, 1.205, 0],
+    elbow: [shoulderX + 0.14, 1.0, -0.005],
+    wrist: [shoulderX + 0.245, 0.8, 0.02],
+    hip: [0.088 * hipWidth, 0.78, 0],
+    knee: [legX, 0.43, 0.008],
+    ankle: [legX, 0.1, -0.015],
+    heel: [legX, 0, -0.09],
+    toe: [legX + 0.01, 0, 0.18],
   };
 }
 
-export type JointName =
-  | "torso"
-  | "head"
-  | "armLeft"
-  | "elbowLeft"
-  | "armRight"
-  | "elbowRight"
-  | "legLeft"
-  | "kneeLeft"
-  | "legRight"
-  | "kneeRight";
-
-export const ARMS = [
-  { upper: "armLeft", lower: "elbowLeft" },
-  { upper: "armRight", lower: "elbowRight" },
+export const BONES = [
+  "hips",
+  "spine",
+  "chest",
+  "head",
+  "upperArmLeft",
+  "forearmLeft",
+  "upperArmRight",
+  "forearmRight",
+  "thighLeft",
+  "shinLeft",
+  "footLeft",
+  "thighRight",
+  "shinRight",
+  "footRight",
 ] as const;
 
-export const LEGS = [
-  { upper: "legLeft", lower: "kneeLeft" },
-  { upper: "legRight", lower: "kneeRight" },
+export type BoneName = (typeof BONES)[number];
+
+export const SIDES = [
+  { sign: 1, upperArm: "upperArmLeft", forearm: "forearmLeft", thigh: "thighLeft", shin: "shinLeft", foot: "footLeft" },
+  { sign: -1, upperArm: "upperArmRight", forearm: "forearmRight", thigh: "thighRight", shin: "shinRight", foot: "footRight" },
 ] as const;
 
 export interface Rig {
   root: Group;
-  joints: Record<JointName, Group>;
+  bones: Record<BoneName, Bone>;
+  rest: Record<BoneName, Vec3>;
+  skeleton: Skeleton;
   shape: BodyShape;
 }
 
-function joint(name: JointName, parent: Group): Group {
-  const group = new Group();
-  group.name = name;
-  parent.add(group);
-  return group;
-}
+const HIPS: Vec3 = [0, 0.8, 0];
+const SPINE: Vec3 = [0, 0.92, 0];
+const CHEST: Vec3 = [0, 1.05, 0];
+const HEAD: Vec3 = [0, 1.32, 0];
 
 export function createRig(shape: BodyShape): Rig {
   const root = new Group();
   root.name = "character";
-  root.scale.setScalar(shape.height);
+  const bones = {} as Record<BoneName, Bone>;
+  const rest = {} as Record<BoneName, Vec3>;
 
-  const torso = joint("torso", root);
-  const head = joint("head", root);
-
-  const armLeft = joint("armLeft", root);
-  const armRight = joint("armRight", root);
-  for (const [arm, side] of [
-    [armLeft, 1],
-    [armRight, -1],
-  ] as const) {
-    arm.position.set(shape.shoulder.x * side, shape.shoulder.y, 0);
-    arm.rotation.z = shape.shoulder.splay * side;
-  }
-  const elbowLeft = joint("elbowLeft", armLeft);
-  const elbowRight = joint("elbowRight", armRight);
-  elbowLeft.position.y = -shape.upperArm.length;
-  elbowRight.position.y = -shape.upperArm.length;
-
-  const legLeft = joint("legLeft", root);
-  const legRight = joint("legRight", root);
-  legLeft.position.set(shape.hip.x, shape.hip.y, 0);
-  legRight.position.set(-shape.hip.x, shape.hip.y, 0);
-  const kneeLeft = joint("kneeLeft", legLeft);
-  const kneeRight = joint("kneeRight", legRight);
-  kneeLeft.position.y = -shape.thigh.length;
-  kneeRight.position.y = -shape.thigh.length;
-
-  return {
-    root,
-    shape,
-    joints: { torso, head, armLeft, elbowLeft, armRight, elbowRight, legLeft, kneeLeft, legRight, kneeRight },
+  const attach = (name: BoneName, at: Vec3, parent?: BoneName, parentAt: Vec3 = [0, 0, 0]): void => {
+    const bone = new Bone();
+    bone.name = name;
+    // Up, then depth, then swing, so a pose reads as degrees about the character's own axes.
+    bone.rotation.order = "YZX";
+    rest[name] = [at[0] - parentAt[0], at[1] - parentAt[1], at[2] - parentAt[2]];
+    bone.position.set(...rest[name]);
+    bones[name] = bone;
+    (parent ? bones[parent] : root).add(bone);
   };
+
+  attach("hips", HIPS);
+  attach("spine", SPINE, "hips", HIPS);
+  attach("chest", CHEST, "spine", SPINE);
+  attach("head", HEAD, "chest", CHEST);
+  for (const side of SIDES) {
+    const at = ([x, y, z]: Vec3): Vec3 => [x * side.sign, y, z];
+    attach(side.upperArm, at(shape.shoulder), "chest", CHEST);
+    attach(side.forearm, at(shape.elbow), side.upperArm, at(shape.shoulder));
+    attach(side.thigh, at(shape.hip), "hips", HIPS);
+    attach(side.shin, at(shape.knee), side.thigh, at(shape.hip));
+    attach(side.foot, at(shape.ankle), side.shin, at(shape.knee));
+  }
+
+  root.updateMatrixWorld(true);
+  const skeleton = new Skeleton(BONES.map((name) => bones[name]));
+  root.scale.setScalar(shape.height);
+  return { root, bones, rest, skeleton, shape };
 }

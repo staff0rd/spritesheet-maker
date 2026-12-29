@@ -37,6 +37,7 @@ interface Walker {
   character: Character;
   container: Phaser.GameObjects.Container;
   sprites: Map<string, Phaser.GameObjects.Sprite>;
+  outlines: Phaser.GameObjects.Sprite[];
   wanderer: Wanderer;
   random: Random;
   direction: Direction;
@@ -96,21 +97,20 @@ class CrowdScene extends Phaser.Scene {
     this.drawLevels();
 
     this.walkers = this.crowd.map(({ look: character, wanderer, random, phase }) => {
+      const layers = layersFor(manifest, character, wanderer.direction);
+      const sprite = (file: string) =>
+        this.add.sprite(0, 0, file).setOrigin(anchor.x / frameSize.width, anchor.y / frameSize.height);
+      const outlines = layers.map((layer) => sprite(layer.file));
       const sprites = new Map(
-        layersFor(manifest, character, wanderer.direction).map((layer) => [
-          layer.category,
-          this.add
-            .sprite(0, 0, layer.file)
-            .setOrigin(anchor.x / frameSize.width, anchor.y / frameSize.height)
-            .setTint(tintColor(layer.tint)),
-        ]),
+        layers.map((layer) => [layer.category, sprite(layer.file).setTint(tintColor(layer.tint))]),
       );
-      const container = this.add.container(0, 0, [...sprites.values()]);
+      const container = this.add.container(0, 0, [...outlines, ...sprites.values()]);
       place(container, wanderer);
       return {
         character,
         container,
         sprites,
+        outlines,
         wanderer,
         random,
         direction: wanderer.direction,
@@ -277,6 +277,7 @@ class CrowdScene extends Phaser.Scene {
     if (frame === walker.frame) return;
     walker.frame = frame;
     for (const sprite of walker.sprites.values()) sprite.setFrame(frame);
+    for (const outline of walker.outlines) outline.setFrame(frame + this.manifest.outlineOffset);
   }
 }
 

@@ -77,7 +77,8 @@ async function render(manifest: Manifest, loadSheet: (file: string) => Promise<H
   const scale = Number(scaleSelect.value);
   const fixedDirection = directionSelect.value as Direction | "";
   const { width, height } = manifest.frameSize;
-  const rowWidth = manifest.sheetSize.width;
+  const rowWidth = manifest.outlineOffset * width;
+  const outlineX = rowWidth;
   const random = createRandom(seed);
 
   const crowd = Array.from({ length: COLUMNS * ROWS }, () => {
@@ -102,6 +103,9 @@ async function render(manifest: Manifest, loadSheet: (file: string) => Promise<H
     strip.height = height;
     const stripContext = strip.getContext("2d")!;
     const source = { x: 0, y: manifest.directionRows[direction] * height, width: rowWidth, height };
+    for (const layer of layers) {
+      stripContext.drawImage(sheets.get(layer.file)!, outlineX, source.y, rowWidth, height, 0, 0, rowWidth, height);
+    }
     for (const layer of layers) drawTinted(stripContext, scratch, sheets.get(layer.file)!, source, layer.tint, 0, 0);
     return { strip, phase };
   });

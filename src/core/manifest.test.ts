@@ -5,7 +5,7 @@ import { computeSheetLayout } from "./layout";
 import { buildManifest } from "./manifest";
 import type { PartCatalog } from "./parts";
 
-const layout = computeSheetLayout(DEFAULT_CAPTURE_CONFIG.frameSize, DEFAULT_CAPTURE_CONFIG.directions, 1);
+const layout = computeSheetLayout(DEFAULT_CAPTURE_CONFIG.frameSize, DEFAULT_CAPTURE_CONFIG.directions, 2);
 
 const order = ["body", "top"] as const;
 const catalog: PartCatalog = {
@@ -30,14 +30,15 @@ describe("buildManifest", () => {
     const manifest = buildManifest({ config: DEFAULT_CAPTURE_CONFIG, layout, animations: { idle: { frames: [0], fps: 3 } }, catalog });
 
     expect(manifest).toEqual({
-      version: 1,
+      version: 2,
       seed: 1,
       frameSize: { width: 64, height: 96 },
       anchor: { x: 32, y: 88 },
-      sheetSize: { width: 64, height: 768 },
+      sheetSize: { width: 128, height: 768 },
       directions: ["N", "NE", "E", "SE", "S", "SW", "W", "NW"],
       directionRows: { N: 0, NE: 1, E: 2, SE: 3, S: 4, SW: 5, W: 6, NW: 7 },
       animations: { idle: { frames: [0], fps: 3 } },
+      outlineOffset: 1,
       baseCategory: "body",
       categories: {
         body: {

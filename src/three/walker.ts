@@ -1,6 +1,5 @@
 import type { Point } from "../core/layout";
 import { CLIPS, type Pose } from "../scene/animation";
-import { LEGS, type BodyShape } from "../scene/rig";
 import { FLOOR_HEIGHT, type Floor, type GridPoint, LEVEL_COUNT, stairBoxes, STAIRWELL, type StairBox, toGrid } from "../phaser/crowd";
 
 const STAIRS: StairBox[][] = Array.from({ length: LEVEL_COUNT - 1 }, (_, level) => {
@@ -56,23 +55,4 @@ export function clip(name: string): Clip {
   const found = CLIPS.find((candidate) => candidate.name === name);
   if (!found) throw new Error(`No ${name} clip`);
   return found;
-}
-
-export function blendPose(poses: readonly Pose[], cycle: number): Pose {
-  const at = (((cycle % 1) + 1) % 1) * poses.length;
-  const index = Math.floor(at);
-  const t = at - index;
-  const from = poses[index % poses.length];
-  const to = poses[(index + 1) % poses.length];
-  const pose: Pose = {};
-  for (const key of new Set([...Object.keys(from), ...Object.keys(to)]) as Set<keyof Pose>) {
-    pose[key] = (from[key] ?? 0) * (1 - t) + (to[key] ?? 0) * t;
-  }
-  return pose;
-}
-
-const THIGH_SWING = Math.max(...clip("walk").poses.map((pose) => Math.abs(pose[LEGS[0].upper] ?? 0)));
-
-export function strideLength(shape: BodyShape): number {
-  return 4 * shape.hip.y * shape.height * Math.sin(THIGH_SWING);
 }

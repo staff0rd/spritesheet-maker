@@ -1,26 +1,35 @@
-import type { Material, Object3D } from "three";
 import type { PartParams, PartSpec } from "../../core/parts";
 import type { Random } from "../../core/random";
-import type { JointName, Rig } from "../rig";
+import type { Anatomy, Weigh } from "./anatomy";
+import type { Field } from "../sculpt/fields";
 
-export interface BuildContext {
-  rig: Rig;
-  random: Random;
-  material: Material;
-  detail: Material;
-  add(joint: JointName, object: Object3D): void;
+/** How bright a piece is before its layer's tint: detail is trim, dark is eyes, light is soles. */
+export type Shade = "base" | "detail" | "dark" | "light" | "upper";
+
+export interface Piece {
+  shade: Shade;
+  field: Field;
+  weigh: Weigh;
+  /** Relative voxel size; below 1 for features too small for the default grid. */
+  grain?: number;
 }
 
-export interface PartProvider {
-  canBuild(spec: PartSpec): boolean;
-  build(spec: PartSpec, context: BuildContext): void;
+export interface Sculpt {
+  pieces: Piece[];
+  /** Where this part hides the body; defaults to the pieces themselves. */
+  covers?: Field;
+}
+
+export interface BuildContext {
+  anatomy: Anatomy;
+  random: Random;
 }
 
 export interface ProceduralPart<P extends PartParams> {
   category: PartSpec["category"];
   kind: string;
   defaults: P;
-  build(context: BuildContext, params: P): void;
+  build(context: BuildContext, params: P): Sculpt;
 }
 
 export function definePart<P extends PartParams>(definition: ProceduralPart<P>): ProceduralPart<P> {

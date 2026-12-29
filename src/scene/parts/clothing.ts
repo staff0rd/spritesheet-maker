@@ -1,13 +1,10 @@
-import { ARMS, LEGS, LIMB_SEGMENTS, TORSO_SEGMENTS } from "../rig";
-import { ballGeometry, boxGeometry, footRounding, latheMesh, limbShell, mesh, radiusAt, torsoProfile, torsoShell } from "./geometry";
-import { makeFittedSkirt } from "./skirtFit";
-import { definePart, type BuildContext } from "./types";
+import { blend, carve, ellipsoid, type Field, mirrored, smoothstep, taper } from "../sculpt/fields";
+import type { Anatomy, Weigh } from "./anatomy";
+import { type BuildContext, definePart, type Piece, type Sculpt } from "./types";
 
-const CLOTH_MARGIN = 0.018;
-const SKIRT_DEPTH = 0.75;
-const SKIRT_ROWS = 12;
-const SKIRT_SECTOR = (2 * Math.PI) / TORSO_SEGMENTS;
-const SKIRT_EDGE_SLOPE = (1 - Math.cos(SKIRT_SECTOR)) / (Math.sin(SKIRT_SECTOR) * SKIRT_DEPTH);
+const TRIM = 0.007;
+const LEG_TOP = 0.78;
+const WAIST = 0.92;
 
 type ShirtParams = {
   sleeve: string;
@@ -18,68 +15,85 @@ type ShirtParams = {
   hood: boolean;
 };
 
-function buildShirt({ rig: { shape }, material, detail, add }: BuildContext, params: ShirtParams): void {
-  const margin = params.thickness;
-  add("torso", latheMesh(torsoShell(shape, params.hem, Infinity, margin), TORSO_SEGMENTS, material, "shirt", shape.torsoDepth));
+const SLEEVE_END: Record<string, number> = { short: -0.09, long: 0.205 };
 
+function shirtField(anatomy: Anatomy, { sleeve, hem, thickness }: ShirtParams, puff: number): Field {
+  const { shape, torso, downForearm } = anatomy;
+  const { build: b, chestWidth, shoulder, elbow, wrist } = shape;
+  const offset = thickness + puff;
+  const belly = ellipsoid([0, 0.93, 0], [0.142 * b, 0.16, 0.112 * b]);
+  const upper = mirrored(taper(shoulder, elbow, 0.062 * b, 0.054 * b));
+  const lower = mirrored(taper(elbow, wrist, 0.054 * b, 0.048 * b));
+  const end = SLEEVE_END[sleeve];
+
+  return (x, y, z) => {
+    let d = blend(torso(x, y, z), belly(x, y, z), 0.05) - offset;
+    if (end === undefined) d = carve(d, Math.min(Math.abs(x) - 0.128 * chestWidth, 1.09 - y), 0.015);
+    else d = blend(d, carve(blend(upper(x, y, z), lower(x, y, z), 0.03) - offset, downForearm(x, y, z) - end, 0.012), 0.045);
+    d = carve(d, hem - y, 0.014);
+    return carve(d, y - (sleeve === "none" ? 1.285 : 1.315), 0.014);
+  };
+}
+
+function buildShirt({ anatomy }: BuildContext, params: ShirtParams): Sculpt {
+  const { shape, downForearm, followBody } = anatomy;
+  const shirt = shirtField(anatomy, params, 0);
+  const raised = shirtField(anatomy, params, TRIM);
+  const pieces: Piece[] = [{ shade: "base", field: shirt, weigh: followBody }];
+  const trim = (field: Field): void => void pieces.push({ shade: "detail", field, weigh: followBody, grain: 0.75 });
+
+  trim((x, y, z) => Math.max(raised(x, y, z), y - params.hem - 0.035));
   if (params.sleeve !== "none") {
-    const long = params.sleeve === "long";
-    for (const arm of ARMS) {
-      add(arm.upper, latheMesh(limbShell(shape.upperArm, 0, long ? 1 : 0.5, margin), LIMB_SEGMENTS, material, "sleeve"));
-      if (long) {
-        add(arm.lower, latheMesh(limbShell(shape.forearm, 0, 0.95, margin), LIMB_SEGMENTS, material, "sleeve"));
-        if (params.cuffs) {
-          add(arm.lower, latheMesh(limbShell(shape.forearm, 0.82, 0.96, margin * 1.6), LIMB_SEGMENTS, detail, "cuff"));
-        }
-      }
-    }
+    const end = SLEEVE_END[params.sleeve];
+    const width = params.cuffs ? 0.05 : 0.025;
+    trim((x, y, z) => Math.max(raised(x, y, z), end - width - downForearm(x, y, z), 0.12 - Math.abs(x)));
   }
-
+  const collarY = params.sleeve === "none" ? 1.272 : 1.292;
+  const collarRadius = params.sleeve === "none" ? 0.086 : 0.074;
+  const rise = params.collar ? 0.05 : 0;
+  trim((x, y, z) => {
+    const away = y - collarY + 0.1 * z;
+    const along = away - Math.min(rise, Math.max(0, away));
+    return Math.hypot(Math.hypot(x, z + 0.006) - collarRadius, along) - 0.019;
+  });
   if (params.collar) {
-    const radius = shape.neck.radius + margin + 0.014;
-    const collar = latheMesh(
-      [
-        [radius, shape.neck.y - 0.04],
-        [radius * 1.15, shape.neck.y + 0.06],
-      ],
-      LIMB_SEGMENTS,
-      detail,
-      "collar",
-    );
-    add("torso", collar);
+    trim((x, y, z) => Math.max(raised(x, y, z), Math.abs(x) - 0.014, -z));
   }
 
   if (params.hood) {
-    const hood = mesh(ballGeometry(0.1), detail, "hood");
-    hood.scale.set(1.3, 0.75, 0.7);
-    hood.position.set(0, 1.5, -radiusAt(torsoProfile(shape), 1.5) * shape.torsoDepth - 0.02);
-    add("torso", hood);
+    const back = -0.112 * shape.build - params.thickness;
+    const bag = ellipsoid([0, 1.275, back + 0.01], [0.135, 0.095, 0.07]);
+    const rim = ellipsoid([0, 1.33, back + 0.03], [0.115, 0.04, 0.06]);
+    pieces.push({ shade: "base", field: (x, y, z) => blend(bag(x, y, z), rim(x, y, z), 0.04), weigh: () => ({ chest: 1 }) });
+    const pocket = shirtField(anatomy, params, 0.012);
+    trim((x, y, z) => Math.max(pocket(x, y, z), Math.abs(x) + 0.35 * (y - 0.9) - 0.1, Math.abs(y - 0.93) - 0.045, -z));
   }
+  return { pieces };
 }
 
 type TrouserParams = {
   legLength: number;
-  belt: boolean;
+  turnUps: boolean;
 };
 
-function buildTrousers({ rig: { shape }, material, detail, add }: BuildContext, params: TrouserParams): void {
-  add("torso", latheMesh(torsoShell(shape, -Infinity, shape.waistY, CLOTH_MARGIN), TORSO_SEGMENTS, material, "pelvis", shape.torsoDepth));
-  if (params.belt) {
-    add(
-      "torso",
-      latheMesh(torsoShell(shape, shape.waistY - 0.045, shape.waistY, CLOTH_MARGIN * 1.8), TORSO_SEGMENTS, detail, "belt", shape.torsoDepth),
-    );
+function buildTrousers({ anatomy }: BuildContext, { legLength, turnUps }: TrouserParams): Sculpt {
+  const { shape, torso, followBody } = anatomy;
+  const { build: b, hip, knee, ankle } = shape;
+  const thigh = mirrored(taper(hip, knee, 0.092 * b, 0.072 * b));
+  const shin = mirrored(taper(knee, [ankle[0], 0.06, -0.012], 0.072 * b, 0.064 * b));
+  const end = LEG_TOP * (1 - legLength);
+  const legs = (offset: number): Field => (x, y, z) => {
+    let d = blend(torso(x, y, z), blend(thigh(x, y, z), shin(x, y, z), 0.03), 0.03) - offset;
+    d = carve(d, Math.min(0.009 - Math.abs(x), 0.7 - y), 0.012);
+    d = carve(d, y - WAIST, 0.01);
+    return carve(d, end - y, 0.012);
+  };
+  const pieces: Piece[] = [{ shade: "base", field: legs(0.014), weigh: followBody }];
+  if (turnUps) {
+    const raised = legs(0.014 + TRIM);
+    pieces.push({ shade: "detail", field: (x, y, z) => Math.max(raised(x, y, z), y - end - 0.035), weigh: followBody, grain: 0.75 });
   }
-
-  const covered = params.legLength * (shape.thigh.length + shape.shin.length);
-  const thighFraction = Math.min(1, covered / shape.thigh.length);
-  const shinFraction = Math.max(0, (covered - shape.thigh.length) / shape.shin.length);
-  for (const leg of LEGS) {
-    add(leg.upper, latheMesh(limbShell(shape.thigh, 0, thighFraction, CLOTH_MARGIN), LIMB_SEGMENTS, material, "trouserLeg"));
-    if (shinFraction > 0) {
-      add(leg.lower, latheMesh(limbShell(shape.shin, 0, shinFraction, CLOTH_MARGIN), LIMB_SEGMENTS, material, "trouserLeg"));
-    }
-  }
+  return { pieces };
 }
 
 type SkirtParams = {
@@ -87,71 +101,79 @@ type SkirtParams = {
   flare: number;
 };
 
-function buildSkirt({ rig: { shape }, material, detail, add }: BuildContext, params: SkirtParams): void {
-  const torso = torsoProfile(shape);
-  const hemY = shape.hip.y - params.length * (shape.thigh.length + shape.shin.length);
-  const hipRadius = Math.max(radiusAt(torso, 0.95), shape.hip.x + shape.thigh.top * Math.hypot(1, SKIRT_EDGE_SLOPE)) + CLOTH_MARGIN;
-  const hemRadius = 0.2 * shape.build + params.flare;
-  const panel = Array.from({ length: SKIRT_ROWS }, (_, row): [number, number] => {
-    const t = row / SKIRT_ROWS;
-    return [hemRadius + (hipRadius - hemRadius) * t, hemY + (0.95 - hemY) * t];
-  });
-  const skirt = latheMesh(
-    [
-      ...panel,
-      [hipRadius, 0.95],
-      [radiusAt(torso, shape.waistY) + CLOTH_MARGIN, shape.waistY],
-      [0, shape.waistY + CLOTH_MARGIN],
+const PLEATS = 9;
+
+function buildSkirt({ anatomy }: BuildContext, { length, flare }: SkirtParams): Sculpt {
+  const { build: b, hipWidth } = anatomy.shape;
+  const hem = LEG_TOP * (1 - length);
+  const drop = WAIST - hem;
+  const waistWidth = 0.145 * b;
+  const hipHalf = Math.max(0.19 * hipWidth, 0.17 * b);
+  const cloth: Field = (x, y, z) => {
+    const fall = Math.min(1, Math.max(0, (WAIST - y) / drop));
+    const overHips = smoothstep(WAIST, LEG_TOP, y);
+    const pleat = 1 + 0.045 * fall * Math.cos(PLEATS * Math.atan2(z, x));
+    const width = (waistWidth + (hipHalf - waistWidth) * overHips + flare * fall) * pleat;
+    const depth = width * 0.86;
+    const d = (Math.hypot(x / width, z / depth) - 1) * depth;
+    return carve(carve(d, y - WAIST, 0.012), hem - y, 0.014);
+  };
+  const weigh: Weigh = (x, y) => {
+    const free = 0.85 * smoothstep(0.88, 0.6, y);
+    const left = smoothstep(-0.16, 0.16, x);
+    const trailing = 0.3 * smoothstep(0.45, 0.15, y);
+    return {
+      hips: 1 - free,
+      thighLeft: free * left * (1 - trailing),
+      shinLeft: free * left * trailing,
+      thighRight: free * (1 - left) * (1 - trailing),
+      shinRight: free * (1 - left) * trailing,
+    };
+  };
+  return {
+    pieces: [
+      { shade: "base", field: cloth, weigh },
+      { shade: "detail", field: (x, y, z) => Math.max(cloth(x, y, z) - TRIM, y - hem - 0.03), weigh, grain: 0.75 },
     ],
-    TORSO_SEGMENTS,
-    material,
-    "skirt",
-    SKIRT_DEPTH,
-  );
-  makeFittedSkirt(skirt);
-  add("torso", skirt);
-  add(
-    "torso",
-    latheMesh(torsoShell(shape, shape.waistY - 0.04, shape.waistY, CLOTH_MARGIN * 2.4), TORSO_SEGMENTS, detail, "waistband", SKIRT_DEPTH),
-  );
+    covers: (x, y, z) => Math.max(cloth(x, y, z), hem + 0.12 - y),
+  };
 }
 
 type ShoeParams = {
   shaft: number;
 };
 
-const SOLE_HEIGHT = 0.026;
-
-function buildShoes({ rig: { shape }, material, detail, add }: BuildContext, params: ShoeParams): void {
-  const { foot } = shape;
-  const rounding = footRounding(shape);
-  for (const leg of LEGS) {
-    const upper = mesh(
-      boxGeometry(foot.width + 2 * CLOTH_MARGIN, foot.height + 2 * CLOTH_MARGIN, foot.depth + 2 * CLOTH_MARGIN, rounding + CLOTH_MARGIN),
-      material,
-      "shoe",
-    );
-    upper.position.set(0, foot.y, foot.z);
-    add(leg.lower, upper);
-
-    const sole = mesh(boxGeometry(foot.width + 3 * CLOTH_MARGIN, SOLE_HEIGHT, foot.depth + 3.5 * CLOTH_MARGIN, SOLE_HEIGHT * 0.4), detail, "sole");
-    sole.position.set(0, foot.y - foot.height / 2 + SOLE_HEIGHT / 2 - 0.012, foot.z);
-    add(leg.lower, sole);
-
-    if (params.shaft > 0) {
-      add(leg.lower, latheMesh(limbShell(shape.shin, 1 - params.shaft, 1, CLOTH_MARGIN * 1.4), LIMB_SEGMENTS, material, "shaft"));
-    }
+function buildShoes({ anatomy }: BuildContext, { shaft }: ShoeParams): Sculpt {
+  const { ankle, knee, build: b } = anatomy.shape;
+  const x0 = ankle[0];
+  const top = 0.125 + shaft * (knee[1] - 0.125);
+  const vamp = mirrored(taper([x0, 0.062, -0.03], [x0 + 0.012, 0.05, 0.125], 0.06, 0.055));
+  const collar = mirrored(taper([x0, 0.07, -0.018], [x0, top, -0.016], 0.054, shaft > 0 ? 0.064 * b : 0.052));
+  const sole = mirrored(taper([x0, 0.03, -0.03], [x0 + 0.012, 0.03, 0.128], 0.067, 0.063));
+  const weigh: Weigh = (x, y) => {
+    const shin = shaft > 0 ? smoothstep(0.1, 0.19, y) : 0;
+    return x > 0 ? { footLeft: 1 - shin, shinLeft: shin } : { footRight: 1 - shin, shinRight: shin };
+  };
+  const upper: Field = (x, y, z) =>
+    carve(carve(blend(vamp(x, y, z), collar(x, y, z), 0.03), 0.022 - y, 0.01), y - top - 0.02, 0.012);
+  const pieces: Piece[] = [
+    { shade: "upper", field: upper, weigh },
+    { shade: "light", field: (x, y, z) => carve(carve(sole(x, y, z), -y, 0.008), y - 0.034, 0.008), weigh, grain: 0.75 },
+  ];
+  if (shaft > 0) {
+    pieces.push({ shade: "detail", field: (x, y, z) => Math.max(upper(x, y, z) - TRIM, top - 0.015 - y), weigh, grain: 0.75 });
   }
+  return { pieces };
 }
 
 export const CLOTHING_PARTS = [
   definePart({
     category: "top",
     kind: "shirt",
-    defaults: { sleeve: "short", hem: 0.98, thickness: CLOTH_MARGIN, collar: false, cuffs: false, hood: false },
+    defaults: { sleeve: "short", hem: 0.835, thickness: 0.022, collar: false, cuffs: false, hood: false },
     build: buildShirt,
   }),
-  definePart({ category: "bottom", kind: "trousers", defaults: { legLength: 0.97, belt: false }, build: buildTrousers }),
-  definePart({ category: "bottom", kind: "skirt", defaults: { length: 0.45, flare: 0.06 }, build: buildSkirt }),
+  definePart({ category: "bottom", kind: "trousers", defaults: { legLength: 0.89, turnUps: false }, build: buildTrousers }),
+  definePart({ category: "bottom", kind: "skirt", defaults: { length: 0.42, flare: 0.075 }, build: buildSkirt }),
   definePart({ category: "shoes", kind: "shoes", defaults: { shaft: 0 }, build: buildShoes }),
 ];

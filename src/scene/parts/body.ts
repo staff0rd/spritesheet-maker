@@ -1,44 +1,33 @@
-import { CylinderGeometry, SphereGeometry } from "three";
-import { ARMS, DEFAULT_BODY_PARAMS, LEGS, LIMB_SEGMENTS, TORSO_SEGMENTS } from "../rig";
-import { definePart, type BuildContext } from "./types";
-import { ballGeometry, boxGeometry, footRounding, latheMesh, limbProfile, mesh, torsoProfile } from "./geometry";
+import { DEFAULT_BODY_PARAMS } from "../rig";
+import { blend, ellipsoid, type Field, mirrored, taper } from "../sculpt/fields";
+import { followHead } from "./anatomy";
+import { type BuildContext, definePart, type Sculpt } from "./types";
 
-function buildHumanoid({ rig: { shape }, material, add }: BuildContext): void {
-  const joint = (radius: number, name: string) => mesh(ballGeometry(radius), material, name);
+const eyes = mirrored(ellipsoid([0.076, 1.55, 0.182], [0.024, 0.04, 0.018]));
+const brows = mirrored(taper([0.05, 1.63, 0.192], [0.104, 1.622, 0.172], 0.01, 0.008));
 
-  add("torso", latheMesh(torsoProfile(shape), TORSO_SEGMENTS, material, "torso", shape.torsoDepth));
-
-  const neck = mesh(new CylinderGeometry(shape.neck.radius, shape.neck.radius * 1.1, shape.neck.height, LIMB_SEGMENTS), material, "neck");
-  neck.position.y = shape.neck.y;
-  const skull = mesh(new SphereGeometry(shape.skull.radius, TORSO_SEGMENTS, TORSO_SEGMENTS / 2), material, "skull");
-  skull.scale.set(...shape.skull.scale);
-  skull.position.y = shape.skull.y;
-  const nose = mesh(new SphereGeometry(0.02, 8, 6), material, "nose");
-  nose.scale.set(0.8, 1.1, 1);
-  nose.position.set(0, shape.skull.y - 0.02, shape.skull.radius);
-  add("head", neck);
-  add("head", skull);
-  add("head", nose);
-
-  for (const arm of ARMS) {
-    add(arm.upper, latheMesh(limbProfile(shape.upperArm), LIMB_SEGMENTS, material, "upperArm"));
-    add(arm.lower, latheMesh(limbProfile(shape.forearm), LIMB_SEGMENTS, material, "forearm"));
-    add(arm.lower, joint(Math.max(shape.upperArm.bottom, shape.forearm.top), "elbow"));
-    const hand = mesh(ballGeometry(shape.handRadius), material, "hand");
-    hand.scale.set(0.9, 1.2, 0.75);
-    hand.position.y = -shape.forearm.length - 0.03;
-    add(arm.lower, hand);
-  }
-
-  for (const leg of LEGS) {
-    add(leg.upper, latheMesh(limbProfile(shape.thigh), LIMB_SEGMENTS, material, "thigh"));
-    add(leg.lower, latheMesh(limbProfile(shape.shin), LIMB_SEGMENTS, material, "shin"));
-    add(leg.lower, joint(Math.max(shape.thigh.bottom, shape.shin.top), "knee"));
-    const { width, height, depth } = shape.foot;
-    const foot = mesh(boxGeometry(width, height, depth, footRounding(shape)), material, "foot");
-    foot.position.set(0, shape.foot.y, shape.foot.z);
-    add(leg.lower, foot);
-  }
+function buildHumanoid({ anatomy }: BuildContext): Sculpt {
+  const { torso, arm, leg, hand, foot, skull, followBody } = anatomy;
+  const neck = taper([0, 1.22, -0.012], [0, 1.42, 0], 0.066, 0.058);
+  const ears = mirrored(ellipsoid([0.2, 1.52, -0.005], [0.03, 0.052, 0.038]));
+  const nose = ellipsoid([0, 1.515, 0.196], [0.022, 0.024, 0.028]);
+  const skin: Field = (x, y, z) => {
+    let d = blend(torso(x, y, z), arm(x, y, z), 0.05);
+    d = blend(d, leg(x, y, z), 0.035);
+    d = blend(d, neck(x, y, z), 0.05);
+    d = blend(d, hand(x, y, z), 0.02);
+    d = blend(d, foot(x, y, z), 0.03);
+    d = blend(d, skull(x, y, z), 0.03);
+    d = blend(d, ears(x, y, z), 0.012);
+    return blend(d, nose(x, y, z), 0.02);
+  };
+  return {
+    pieces: [
+      { shade: "base", field: skin, weigh: followBody },
+      { shade: "dark", field: eyes, weigh: followHead, grain: 0.5 },
+      { shade: "detail", field: brows, weigh: followHead, grain: 0.4 },
+    ],
+  };
 }
 
 export const BODY_PARTS = [

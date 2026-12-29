@@ -1,101 +1,87 @@
-import { type LatheGeometry, type Material, Mesh, type MeshLambertMaterial, type Object3D } from "three";
+import { type BufferGeometry, type Material, type MeshLambertMaterial, SkinnedMesh } from "three";
 import { describe, expect, it } from "vitest";
 import { PART_CATALOG } from "../core/catalog";
 import { planSheets, type PartSpec } from "../core/parts";
-import { buildCharacter } from "./character";
-import { proceduralProvider } from "./parts/procedural";
-import { LIMB_SEGMENTS, TORSO_SEGMENTS } from "./rig";
+import { CharacterFactory } from "./character";
+import type { Rig } from "./rig";
 
-function meshes(root: Object3D): Mesh[] {
-  const found: Mesh[] = [];
-  root.updateMatrixWorld(true);
-  root.traverse((object) => {
-    if (object instanceof Mesh) found.push(object);
-  });
-  return found;
-}
-
-function snapshot(root: Object3D): number[] {
-  return meshes(root).flatMap((mesh) => [
-    ...mesh.matrixWorld.elements,
-    ...(mesh.geometry.getAttribute("position").array as Float32Array),
-  ]);
-}
-
-function layerMaterials(root: Object3D, layer: string): Material[] {
-  return meshes(root)
-    .filter((mesh) => mesh.userData.layer === layer)
-    .flatMap((mesh) => [mesh.material].flat());
-}
-
+const VOXEL = 0.04;
 const jobs = planSheets(PART_CATALOG);
-const body = jobs[0].body;
-const spiky: PartSpec = { category: "hair", id: "spiky", kind: "spiky", params: {} };
+const body = jobs.find((job) => job.file === "body/average.png")!.body;
+const spiky = jobs.find((job) => job.file === "hair/spiky.average.png")!.part!;
+const partNamed = (file: string): PartSpec => jobs.find((job) => job.file === file)!.part!;
 
-describe("proceduralProvider", () => {
-  it("supports every catalog variant", () => {
-    for (const category of PART_CATALOG.categories) {
-      for (const variant of category.variants) {
-        expect(proceduralProvider.canBuild({ ...variant, category: category.id }), `${category.id}/${variant.id}`).toBe(true);
-      }
+function layer(rig: Rig, name: string): SkinnedMesh<BufferGeometry, Material> {
+  return rig.root.children.find((child) => child instanceof SkinnedMesh && child.name === name) as SkinnedMesh<BufferGeometry, Material>;
+}
+
+function positions(seed: number, part: PartSpec): number[] {
+  const mesh = layer(new CharacterFactory(seed, VOXEL).buildLayer(body, part), part.category);
+  return Array.from(mesh.geometry.getAttribute("position").array);
+}
+
+describe("CharacterFactory.buildLayer", () => {
+  const factory = new CharacterFactory(1, VOXEL);
+
+  it.each(jobs.map((job) => [job.file, job] as const))("sculpts %s with fully weighted vertices", (_, job) => {
+    const { geometry } = layer(factory.buildLayer(job.body, job.part), job.category);
+    expect(geometry.getIndex()!.count).toBeGreaterThan(0);
+    const weights = geometry.getAttribute("skinWeight");
+    for (let vertex = 0; vertex < weights.count; vertex++) {
+      const total = weights.getX(vertex) + weights.getY(vertex) + weights.getZ(vertex) + weights.getW(vertex);
+      expect(Math.abs(total - 1)).toBeLessThan(1e-5);
     }
   });
 
-  it("rejects unknown params", () => {
-    expect(() => buildCharacter(proceduralProvider, { seed: 1, body, part: { ...spiky, params: { colour: 3 } } })).toThrow(/colour/);
+  it("draws the body in colour on its own and depth-only, first, beneath a part", () => {
+    expect(layer(factory.buildLayer(body), "body").material.colorWrite).toBe(true);
+    const masked = factory.buildLayer(body, spiky);
+    const mask = layer(masked, "body");
+    expect(mask.material.colorWrite).toBe(false);
+    expect(mask.material.depthWrite).toBe(true);
+    expect(mask.renderOrder).toBeLessThan(layer(masked, "hair").renderOrder);
+  });
+
+  it("leaves skin under a garment out of its mask so it cannot punch holes", () => {
+    const triangles = (part?: PartSpec) => layer(factory.buildLayer(body, part), "body").geometry.getIndex()!.count;
+    const bare = triangles();
+    const tank = triangles(partNamed("top/tank.average.png"));
+    const long = triangles(partNamed("top/longsleeve.average.png"));
+    expect(tank).toBeLessThan(bare);
+    expect(long).toBeLessThan(tank);
+  });
+
+  it("is deterministic for a seed and varies seeded parts between seeds", () => {
+    expect(positions(1, spiky)).toEqual(positions(1, spiky));
+    expect(positions(1, spiky)).not.toEqual(positions(2, spiky));
+  });
+
+  it("rejects unknown kinds and params", () => {
+    expect(() => factory.buildLayer(body, { ...spiky, kind: "mullet" })).toThrow(/mullet/);
+    expect(() => factory.buildLayer(body, { ...spiky, params: { colour: 3 } })).toThrow(/colour/);
   });
 });
 
-describe("buildCharacter", () => {
-  it.each(jobs.map((job) => [job.file, job] as const))("builds %s", (_, job) => {
-    const character = buildCharacter(proceduralProvider, { seed: 1, body: job.body, part: job.part }).root;
-    expect(meshes(character).filter((mesh) => mesh.userData.layer === job.category).length).toBeGreaterThan(0);
+describe("CharacterFactory.dress", () => {
+  const top = partNamed("top/hoodie.average.png");
+
+  it("shares geometry between characters and tints", () => {
+    const factory = new CharacterFactory(1, VOXEL);
+    const red = factory.dress({ spec: body, tint: 0xe0ac69 }, [{ spec: top, tint: 0xff0000 }]);
+    const blue = factory.dress({ spec: body, tint: 0xe0ac69 }, [{ spec: top, tint: 0x0000ff }]);
+    expect(layer(red, "top").geometry).toBe(layer(blue, "top").geometry);
+    expect(layer(red, "body").geometry).toBe(layer(blue, "body").geometry);
+    expect(layer(red, "body").material).toBe(layer(blue, "body").material);
+    expect((layer(red, "top").material as MeshLambertMaterial).color.getHex()).toBe(0xff0000);
+    expect((layer(blue, "top").material as MeshLambertMaterial).color.getHex()).toBe(0x0000ff);
   });
 
-  it("draws the body in colour when rendering the body layer", () => {
-    const character = buildCharacter(proceduralProvider, { seed: 1, body }).root;
-    expect(layerMaterials(character, "body").every((material) => material.colorWrite)).toBe(true);
-  });
-
-  it("draws the body depth-only, before the part, when rendering another layer", () => {
-    const character = buildCharacter(proceduralProvider, { seed: 1, body, part: spiky }).root;
-    const bodyMeshes = meshes(character).filter((mesh) => mesh.userData.layer === "body");
-
-    expect(layerMaterials(character, "body").every((material) => !material.colorWrite && material.depthWrite)).toBe(true);
-    expect(bodyMeshes.every((mesh) => mesh.renderOrder < 0)).toBe(true);
-    expect(layerMaterials(character, "hair").every((material) => material.colorWrite)).toBe(true);
-  });
-
-  it("is deterministic for a fixed seed", () => {
-    for (const job of jobs) {
-      const build = () => snapshot(buildCharacter(proceduralProvider, { seed: 1, body: job.body, part: job.part }).root);
-      expect(build(), job.file).toEqual(build());
-    }
-  });
-
-  it("varies seeded parts with the seed", () => {
-    const build = (seed: number) => snapshot(buildCharacter(proceduralProvider, { seed, body, part: spiky }).root);
-    expect(build(1)).not.toEqual(build(2));
-  });
-});
-
-describe("smooth body", () => {
-  const found = meshes(buildCharacter(proceduralProvider, { seed: 1, body }).root);
-  const named = (name: string) => found.filter((mesh) => mesh.name === name);
-
-  it("uses smooth shading", () => {
-    expect(found.every((mesh) => (mesh.material as MeshLambertMaterial).flatShading === false)).toBe(true);
-  });
-
-  it("uses high side counts for the torso and limbs", () => {
-    expect((named("torso")[0].geometry as LatheGeometry).parameters.segments).toBe(TORSO_SEGMENTS);
-    for (const limb of ["upperArm", "forearm", "thigh", "shin"]) {
-      expect(named(limb).map((mesh) => (mesh.geometry as LatheGeometry).parameters.segments)).toEqual([LIMB_SEGMENTS, LIMB_SEGMENTS]);
-    }
-  });
-
-  it("adds joint spheres at elbows and knees", () => {
-    expect(named("elbow").map((mesh) => mesh.parent?.name).sort()).toEqual(["elbowLeft", "elbowRight"]);
-    expect(named("knee").map((mesh) => mesh.parent?.name).sort()).toEqual(["kneeLeft", "kneeRight"]);
+  it("disposes the geometry it shares", () => {
+    const factory = new CharacterFactory(1, VOXEL);
+    const rig = factory.dress({ spec: body, tint: 0xffffff }, [{ spec: top, tint: 0xffffff }]);
+    const disposed: string[] = [];
+    for (const name of ["body", "top"]) layer(rig, name).geometry.addEventListener("dispose", () => disposed.push(name));
+    factory.dispose();
+    expect(disposed.sort()).toEqual(["body", "top"]);
   });
 });

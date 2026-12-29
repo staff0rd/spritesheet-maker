@@ -2,11 +2,10 @@ import { GridHelper, PerspectiveCamera, WebGLRenderer } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { PART_CATALOG } from "../core/catalog";
 import type { CategoryId, PartSpec } from "../core/parts";
-import { createLitScene, disposeTree } from "./capture";
+import { createLitScene } from "./capture";
 import { applyPose, CLIPS } from "./animation";
-import { buildDressedCharacter, type TintedPart } from "./character";
+import { CharacterFactory, type TintedPart } from "./character";
 import type { Rig } from "./rig";
-import { proceduralProvider } from "./parts/procedural";
 
 const NONE = "";
 
@@ -97,6 +96,11 @@ export function mountViewer(container: HTMLElement): void {
   panel.append(labelled("anim", animation));
 
   let character: Rig | undefined;
+  let factory = new CharacterFactory(Number(seed.value) || 0);
+  seed.addEventListener("input", () => {
+    factory.dispose();
+    factory = new CharacterFactory(Number(seed.value) || 0);
+  });
 
   function selected(): { body: TintedPart; parts: TintedPart[] } {
     const picks = PART_CATALOG.categories.flatMap((category) => {
@@ -113,10 +117,10 @@ export function mountViewer(container: HTMLElement): void {
   function rebuild(): void {
     if (character) {
       scene.remove(character.root);
-      disposeTree(character.root);
+      character.skeleton.dispose();
     }
     const { body, parts } = selected();
-    character = buildDressedCharacter(proceduralProvider, Number(seed.value) || 0, body, parts);
+    character = factory.dress(body, parts);
     scene.add(character.root);
   }
 

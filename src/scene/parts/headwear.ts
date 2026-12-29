@@ -1,177 +1,179 @@
-import { ConeGeometry, CylinderGeometry, type Material, type Mesh, Quaternion, SphereGeometry, Vector3 } from "three";
-import type { BodyShape } from "../rig";
-import { ballGeometry, boxGeometry, latheMesh, mesh } from "./geometry";
-import { definePart, type BuildContext } from "./types";
+import type { Random } from "../../core/random";
+import { blend, carve, disc, ellipsoid, type Field, mirrored, pitched, taper, union, type Vec3 } from "../sculpt/fields";
+import { followHead, HEAD_CENTRE } from "./anatomy";
+import { type BuildContext, definePart, type Piece, type Sculpt } from "./types";
 
-const HAIR_RADIUS = 0.15;
-const HAT_RADIUS = 0.165;
-const FACE_GAP = 0.75 * Math.PI;
+type Lock = readonly [start: Vec3, end: Vec3, startRadius: number, endRadius: number];
 
-const HEAD_SIDES = { dome: 24, rings: 12, crown: 24, brim: 24, spike: 8 };
+const SWEPT_FRINGE: readonly Lock[] = [
+  [[0.07, 1.765, 0.1], [-0.075, 1.69, 0.19], 0.052, 0.03],
+  [[0.06, 1.78, 0.08], [-0.165, 1.66, 0.115], 0.055, 0.026],
+  [[0.08, 1.76, 0.1], [0.155, 1.665, 0.135], 0.046, 0.024],
+  [[0.02, 1.79, -0.02], [-0.03, 1.815, -0.09], 0.045, 0.02],
+];
 
-interface DomeOptions {
-  radius: number;
-  coverage: number;
-  tilt: number;
-  name: string;
-  stretch?: number;
+const STRAIGHT_FRINGE: readonly Lock[] = [-0.12, -0.06, 0, 0.06, 0.12].map((x): Lock => {
+  const forward = Math.sqrt(0.222 ** 2 - x ** 2);
+  return [[x * 0.8, 1.75, forward * 0.6], [x * 1.05, 1.655, forward * 0.93], 0.04, 0.03];
+});
+
+interface CapOptions {
+  radii: Vec3;
+  nape: number;
+  ears: boolean;
+  locks: readonly Lock[];
 }
 
-function dome(shape: BodyShape, material: Material, { radius, coverage, tilt, name, stretch = 1 }: DomeOptions): Mesh {
-  const geometry = new SphereGeometry(radius, HEAD_SIDES.dome, HEAD_SIDES.rings, 0, Math.PI * 2, 0, coverage * Math.PI);
-  geometry.rotateX(-tilt);
-  const result = mesh(geometry, material, name);
-  const [x, y, z] = shape.skull.scale;
-  result.scale.set(x, y * stretch, z);
-  result.position.y = shape.skull.y;
-  return result;
+const FACE = ellipsoid([0, 1.47, 0.25], [0.185, 0.185, 0.225]);
+const EARS = mirrored(ellipsoid([0.215, 1.5, 0.005], [0.075, 0.095, 0.07]));
+
+function hairCap({ radii, nape, ears, locks }: CapOptions): Field {
+  const cap = ellipsoid([0, 1.58, -0.012], radii);
+  const strands = locks.map(([start, end, r0, r1]) => taper(start, end, r0, r1));
+  return (x, y, z) => {
+    let d = carve(cap(x, y, z), -FACE(x, y, z), 0.03);
+    d = carve(d, nape + 0.25 * Math.max(z, 0) - y, 0.03);
+    if (ears) d = carve(d, -EARS(x, y, z), 0.02);
+    for (const strand of strands) d = blend(d, strand(x, y, z), 0.022);
+    return d;
+  };
 }
 
-function sideBand(shape: BodyShape, material: Material, from: number, to: number, radius: number): Mesh {
-  const geometry = new SphereGeometry(
-    radius,
-    HEAD_SIDES.dome,
-    HEAD_SIDES.rings,
-    Math.PI / 2 + FACE_GAP / 2,
-    Math.PI * 2 - FACE_GAP,
-    from * Math.PI,
-    (to - from) * Math.PI,
-  );
-  const result = mesh(geometry, material, "hairSides");
-  const [x, y, z] = shape.skull.scale;
-  result.scale.set(x * 1.05, y, z * 1.04);
-  result.position.y = shape.skull.y;
-  return result;
+const CROP: CapOptions = { radii: [0.222, 0.226, 0.218], nape: 1.425, ears: true, locks: SWEPT_FRINGE };
+
+function hair(field: Field): Sculpt {
+  return { pieces: [{ shade: "base", field, weigh: followHead }] };
 }
 
-type CropParams = { coverage: number; tilt: number; radius: number };
+type CropParams = { buzzed: boolean };
 
-function buildCrop({ rig: { shape }, material, add }: BuildContext, params: CropParams): void {
-  add("head", dome(shape, material, { ...params, name: "hair" }));
+function buildCrop(_: BuildContext, { buzzed }: CropParams): Sculpt {
+  return hair(hairCap(buzzed ? { ...CROP, radii: [0.203, 0.216, 0.206], nape: 1.455, locks: [] } : CROP));
 }
 
-type BobParams = { length: number };
+const BOB_SIDE = mirrored(taper([0.185, 1.6, -0.01], [0.192, 1.42, 0.025], 0.052, 0.046));
 
-function buildBob({ rig: { shape }, material, add }: BuildContext, params: BobParams): void {
-  add("head", dome(shape, material, { radius: HAIR_RADIUS, coverage: 0.52, tilt: 0.25, name: "hair" }));
-  add("head", sideBand(shape, material, 0.25, 0.25 + params.length, HAIR_RADIUS * 1.03));
+function bobField(): Field {
+  const cap = hairCap({ ...CROP, nape: 1.39, ears: false, locks: STRAIGHT_FRINGE });
+  const back = ellipsoid([0, 1.47, -0.09], [0.2, 0.13, 0.13]);
+  return (x, y, z) => carve(blend(blend(cap(x, y, z), BOB_SIDE(x, y, z), 0.04), back(x, y, z), 0.05), 1.375 - y, 0.025);
+}
+
+function buildBob(): Sculpt {
+  return hair(bobField());
 }
 
 type LongParams = { length: number };
 
-function buildLong(context: BuildContext, params: LongParams): void {
-  const { rig: { shape }, material, add } = context;
-  buildBob(context, { length: 0.62 });
-  const top = shape.skull.y - 0.02;
-  const back = mesh(boxGeometry(0.22, params.length, 0.05, 0.02), material, "hairBack");
-  back.position.set(0, top - params.length / 2, -HAIR_RADIUS - 0.012);
-  back.rotation.x = -0.12;
-  add("head", back);
+function buildLong(_: BuildContext, { length }: LongParams): Sculpt {
+  const cap = hairCap({ ...CROP, nape: 1.39, ears: false, locks: SWEPT_FRINGE });
+  const end = 1.45 - length;
+  const fall = ellipsoid([0, 1.42, -0.16], [0.18, 1.42 - end, 0.075]);
+  return hair((x, y, z) => blend(blend(cap(x, y, z), BOB_SIDE(x, y, z), 0.04), fall(x, y, z), 0.06));
 }
 
 type SpikyParams = { spikes: number; spikeLength: number };
 
-function buildSpiky({ rig: { shape }, material, random, add }: BuildContext, params: SpikyParams): void {
-  add("head", dome(shape, material, { radius: HAIR_RADIUS, coverage: 0.5, tilt: 0.3, name: "hair" }));
-  const [sx, sy, sz] = shape.skull.scale;
-  const up = new Vector3(0, 1, 0);
-  for (let index = 0; index < params.spikes; index++) {
-    const theta = random() * 0.42 * Math.PI;
-    const phi = random() * Math.PI * 2;
-    const length = params.spikeLength * (0.7 + random() * 0.6);
-    const direction = new Vector3(Math.sin(theta) * Math.cos(phi), Math.cos(theta), Math.sin(theta) * Math.sin(phi));
-    const geometry = new ConeGeometry(0.032, length, HEAD_SIDES.spike);
-    geometry.translate(0, length / 2, 0);
-    const spike = mesh(geometry, material, "spike");
-    spike.quaternion.copy(new Quaternion().setFromUnitVectors(up, direction));
-    spike.position.set(direction.x * 0.13 * sx, shape.skull.y + direction.y * 0.13 * sy, direction.z * 0.13 * sz);
-    add("head", spike);
-  }
+function spikes(random: Random, { spikes: count, spikeLength }: SpikyParams): Lock[] {
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  return Array.from({ length: count }, (_, index): Lock => {
+    const theta = Math.acos(1 - (0.62 * (index + 0.5)) / count);
+    const phi = index * golden + random() * 0.6;
+    const out: Vec3 = [Math.sin(theta) * Math.cos(phi), Math.cos(theta), Math.sin(theta) * Math.sin(phi)];
+    const reach = 0.2 + spikeLength * (0.75 + random() * 0.5);
+    return [
+      [out[0] * 0.15, 1.6 + out[1] * 0.15, out[2] * 0.15],
+      [out[0] * reach * 0.9, 1.63 + out[1] * reach, out[2] * reach * 0.9 - 0.03],
+      0.08,
+      0.014,
+    ];
+  });
+}
+
+function buildSpiky({ random }: BuildContext, params: SpikyParams): Sculpt {
+  return hair(hairCap({ ...CROP, locks: spikes(random, params) }));
 }
 
 type BunParams = { size: number };
 
-function buildBun({ rig: { shape }, material, add }: BuildContext, params: BunParams): void {
-  add("head", dome(shape, material, { radius: HAIR_RADIUS, coverage: 0.55, tilt: 0.35, name: "hair" }));
-  const bun = mesh(ballGeometry(params.size), material, "bun");
-  bun.position.set(0, shape.skull.y + 0.1, -0.12);
-  add("head", bun);
+function buildBun(_: BuildContext, { size }: BunParams): Sculpt {
+  const cap = hairCap({ ...CROP, radii: [0.211, 0.218, 0.211], locks: [] });
+  const bun = ellipsoid([0, 1.8, -0.13], [size, size * 0.92, size]);
+  return {
+    pieces: [
+      { shade: "base", field: (x, y, z) => blend(cap(x, y, z), bun(x, y, z), 0.02), weigh: followHead },
+      { shade: "detail", field: taper([-0.035, 1.752, -0.1], [0.035, 1.752, -0.1], 0.042, 0.042), weigh: followHead, grain: 0.75 },
+    ],
+  };
 }
 
 type AfroParams = { size: number };
 
-function buildAfro({ rig: { shape }, material, add }: BuildContext, params: AfroParams): void {
-  const afro = mesh(ballGeometry(params.size), material, "afro");
-  afro.position.set(0, shape.skull.y + 0.07, -0.05);
-  add("head", afro);
+function buildAfro(_: BuildContext, { size }: AfroParams): Sculpt {
+  const puff = ellipsoid([0, 1.625, -0.035], [size, size * 0.94, size * 0.95]);
+  return hair((x, y, z) => {
+    const curls = 0.008 * Math.sin(38 * x) * Math.sin(38 * y) * Math.sin(38 * z);
+    return carve(carve(puff(x, y, z) + curls, -FACE(x, y, z), 0.04), 1.42 - y, 0.05);
+  });
 }
 
-function buildBaseballCap({ rig: { shape }, material, detail, add }: BuildContext): void {
-  add("head", dome(shape, material, { radius: HAT_RADIUS, coverage: 0.5, tilt: 0.12, name: "crown" }));
-  const brim = mesh(boxGeometry(0.2, 0.014, 0.13, 0.006), detail, "brim");
-  brim.position.set(0, shape.skull.y + 0.03, HAT_RADIUS + 0.04);
-  brim.rotation.x = 0.12;
-  add("head", brim);
+function hat(...pieces: readonly Omit<Piece, "weigh">[]): Sculpt {
+  return { pieces: pieces.map((piece) => ({ ...piece, weigh: followHead })) };
 }
 
-function buildBeanie({ rig: { shape }, material, detail, add }: BuildContext): void {
-  add("head", dome(shape, material, { radius: HAT_RADIUS + 0.003, coverage: 0.55, tilt: 0.2, name: "crown", stretch: 1.12 }));
-  add("head", dome(shape, detail, { radius: HAT_RADIUS + 0.012, coverage: 0.56, tilt: 0.2, name: "band", stretch: 1.05 }));
-  const pompom = mesh(ballGeometry(0.04), detail, "pompom");
-  pompom.position.set(0, shape.skull.y + HAT_RADIUS * shape.skull.scale[1] * 1.12 + 0.02, -0.02);
-  add("head", pompom);
+function buildBaseballCap(): Sculpt {
+  const dome = ellipsoid([0, 1.62, -0.012], [0.24, 0.215, 0.24]);
+  const crown = pitched((x, y, z) => carve(dome(x, y, z), 1.655 - y, 0.012), HEAD_CENTRE, -0.12);
+  const peak = ellipsoid([0, 1.665, 0.27], [0.165, 0.02, 0.135]);
+  const button = ellipsoid([0, 1.835, -0.035], [0.025, 0.016, 0.025]);
+  return hat({ shade: "base", field: crown }, { shade: "detail", field: union(pitched(peak, [0, 1.665, 0.2], 0.1), button), grain: 0.75 });
 }
 
-type BrimmedParams = { crownHeight: number; crownRadius: number; brimRadius: number; band: boolean };
-
-function buildBrimmed({ rig: { shape }, material, detail, add }: BuildContext, params: BrimmedParams): void {
-  const base = shape.skull.y + 0.06;
-  const { crownRadius, crownHeight } = params;
-  add(
-    "head",
-    latheMesh(
-      [
-        [crownRadius, base],
-        [crownRadius * 0.94, base + crownHeight],
-        [0, base + crownHeight],
-      ],
-      HEAD_SIDES.crown,
-      material,
-      "crown",
-    ),
+function buildBeanie(): Sculpt {
+  const dome = ellipsoid([0, 1.625, -0.012], [0.238, 0.245, 0.236]);
+  const shell = (offset: number, from: number, to: number): Field =>
+    pitched((x, y, z) => carve(carve(dome(x, y, z) - offset, from - y, 0.012), y - to, 0.012), HEAD_CENTRE, -0.16);
+  return hat(
+    { shade: "base", field: shell(0, 1.66, 3) },
+    { shade: "detail", field: shell(0.014, 1.64, 1.7), grain: 0.75 },
+    { shade: "detail", field: ellipsoid([0, 1.895, -0.055], [0.052, 0.05, 0.052]) },
   );
-  const brim = mesh(new CylinderGeometry(params.brimRadius, params.brimRadius, 0.012, HEAD_SIDES.brim), material, "brim");
-  brim.position.y = base;
-  add("head", brim);
-  if (params.band) {
-    add(
-      "head",
-      latheMesh(
-        [
-          [crownRadius + 0.006, base],
-          [crownRadius * 0.99 + 0.006, base + 0.04],
-        ],
-        HEAD_SIDES.crown,
-        detail,
-        "band",
-      ),
-    );
-  }
+}
+
+type BrimmedParams = { crownHeight: number; crownRadius: number; brimRadius: number; droop: number };
+
+function buildBrimmed(_: BuildContext, { crownHeight, crownRadius, brimRadius, droop }: BrimmedParams): Sculpt {
+  const base = 1.7;
+  const tilt = (field: Field): Field => pitched(field, HEAD_CENTRE, -0.16);
+  const rounding = droop > 0 ? 0.09 : 0.025;
+  const crownAt = (extra: number): Field => (x, y, z) => {
+    const side = Math.hypot(x, z + 0.01) - (crownRadius + extra);
+    const cap = Math.abs(y - base - crownHeight / 2 + 0.02) - crownHeight / 2 - 0.02;
+    return carve(side, cap, rounding);
+  };
+  const flat = disc([0, base, -0.01], brimRadius, 0.014);
+  const brim: Field = (x, y, z) => flat(x, y + droop * Math.max(0, Math.hypot(x, z) - crownRadius) ** 2, z);
+  const ribbon = crownAt(0.008);
+  return hat(
+    { shade: "base", field: tilt(crownAt(0)) },
+    { shade: "base", field: tilt(brim), grain: 0.75 },
+    { shade: "detail", field: tilt((x, y, z) => Math.max(ribbon(x, y, z), Math.abs(y - base - 0.035) - 0.024)), grain: 0.75 },
+  );
 }
 
 export const HEADWEAR_PARTS = [
-  definePart({ category: "hair", kind: "crop", defaults: { coverage: 0.56, tilt: 0.35, radius: HAIR_RADIUS }, build: buildCrop }),
-  definePart({ category: "hair", kind: "bob", defaults: { length: 0.5 }, build: buildBob }),
-  definePart({ category: "hair", kind: "long", defaults: { length: 0.34 }, build: buildLong }),
-  definePart({ category: "hair", kind: "spiky", defaults: { spikes: 11, spikeLength: 0.09 }, build: buildSpiky }),
-  definePart({ category: "hair", kind: "bun", defaults: { size: 0.065 }, build: buildBun }),
-  definePart({ category: "hair", kind: "afro", defaults: { size: 0.17 }, build: buildAfro }),
+  definePart({ category: "hair", kind: "crop", defaults: { buzzed: false }, build: buildCrop }),
+  definePart({ category: "hair", kind: "bob", defaults: {}, build: buildBob }),
+  definePart({ category: "hair", kind: "long", defaults: { length: 0.42 }, build: buildLong }),
+  definePart({ category: "hair", kind: "spiky", defaults: { spikes: 10, spikeLength: 0.12 }, build: buildSpiky }),
+  definePart({ category: "hair", kind: "bun", defaults: { size: 0.085 }, build: buildBun }),
+  definePart({ category: "hair", kind: "afro", defaults: { size: 0.29 }, build: buildAfro }),
   definePart({ category: "hat", kind: "baseball-cap", defaults: {}, build: buildBaseballCap }),
   definePart({ category: "hat", kind: "beanie", defaults: {}, build: buildBeanie }),
   definePart({
     category: "hat",
     kind: "brimmed",
-    defaults: { crownHeight: 0.13, crownRadius: 0.155, brimRadius: 0.3, band: true },
+    defaults: { crownHeight: 0.15, crownRadius: 0.225, brimRadius: 0.37, droop: 1.2 },
     build: buildBrimmed,
   }),
 ];

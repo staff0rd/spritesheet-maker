@@ -52,7 +52,7 @@ import {
 
 const manifest = buildManifest({
   config: DEFAULT_CAPTURE_CONFIG,
-  layout: computeSheetLayout(DEFAULT_CAPTURE_CONFIG.frameSize, DEFAULT_CAPTURE_CONFIG.directions, 12),
+  layout: computeSheetLayout(DEFAULT_CAPTURE_CONFIG.frameSize, DEFAULT_CAPTURE_CONFIG.directions, 12 * 2),
   animations: { walk: { frames: [6, 7, 8, 9, 10, 11], fps: 8 } },
   catalog: PART_CATALOG,
 });
@@ -60,7 +60,7 @@ const manifest = buildManifest({
 describe("frameIndex", () => {
   it("offsets the animation frame by the direction's row", () => {
     const columns = sheetColumns(manifest);
-    expect(columns).toBe(12);
+    expect(columns).toBe(manifest.outlineOffset * 2);
     for (const direction of manifest.directions) {
       expect(frameIndex(manifest, direction, 7)).toBe(manifest.directionRows[direction] * columns + 7);
     }

@@ -2,8 +2,7 @@ import { describe, expect, it } from "vitest";
 import { facingYaw } from "../core/directions";
 import { WANDER } from "../crowd/plan";
 import { FLOOR_HEIGHT, flightRoute, stairBoxes, toGrid, toScreen } from "../phaser/crowd";
-import { bodyShape, DEFAULT_BODY_PARAMS } from "../scene/rig";
-import { blendPose, clip, groundHeight, headingYaw, strideLength, turnToward } from "./walker";
+import { groundHeight, headingYaw, turnToward } from "./walker";
 
 const { floor } = WANDER;
 
@@ -59,29 +58,5 @@ describe("turnToward", () => {
   it("turns the short way round and stops on the target", () => {
     expect(turnToward(3, -3, 0.1)).toBeCloseTo(3.1);
     expect(turnToward(0, 0.05, 0.1)).toBe(0.05);
-  });
-});
-
-describe("blendPose", () => {
-  const { poses } = clip("walk");
-
-  it("hits each clip pose on its frame and blends between them", () => {
-    expect(blendPose(poses, 1)).toEqual(expect.objectContaining(poses[0]));
-    const half = blendPose(poses, 0.5 / poses.length);
-    for (const key of Object.keys(poses[1]) as (keyof (typeof poses)[number])[]) {
-      expect(half[key]).toBeCloseTo(((poses[0][key] ?? 0) + (poses[1][key] ?? 0)) / 2);
-    }
-  });
-
-  it("wraps cycles past one", () => {
-    expect(blendPose(poses, 2.25)).toEqual(blendPose(poses, 0.25));
-  });
-});
-
-describe("strideLength", () => {
-  it("scales with body height", () => {
-    const stride = strideLength(bodyShape(DEFAULT_BODY_PARAMS));
-    expect(stride).toBeGreaterThan(1);
-    expect(strideLength(bodyShape({ ...DEFAULT_BODY_PARAMS, height: 1.2 }))).toBeCloseTo(stride * 1.2);
   });
 });

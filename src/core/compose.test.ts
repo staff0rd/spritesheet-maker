@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PART_CATALOG } from "./catalog";
-import { layersFor, PALETTES, pickCharacter, type Character } from "./compose";
+import { HAIR_TINTS, layersFor, OUTFITS, pickCharacter, SKIN_TINTS, type Character } from "./compose";
 import { DEFAULT_CAPTURE_CONFIG } from "./config";
 import { computeSheetLayout } from "./layout";
 import { buildManifest } from "./manifest";
@@ -8,7 +8,7 @@ import { createRandom, type Random } from "./random";
 
 const manifest = buildManifest({
   config: DEFAULT_CAPTURE_CONFIG,
-  layout: computeSheetLayout(DEFAULT_CAPTURE_CONFIG.frameSize, DEFAULT_CAPTURE_CONFIG.directions, 1),
+  layout: computeSheetLayout(DEFAULT_CAPTURE_CONFIG.frameSize, DEFAULT_CAPTURE_CONFIG.directions, 2),
   animations: { idle: { frames: [0], fps: 3 } },
   catalog: PART_CATALOG,
 });
@@ -38,8 +38,27 @@ describe("pickCharacter", () => {
         if (!category!.optional) expect(part).toBeDefined();
         if (!part) continue;
         expect(category!.variants.map((variant) => variant.id)).toContain(part.variant);
-        expect(PALETTES[category!.tintGroup]).toContain(part.tint);
       }
+      const { body, hair, top, bottom, shoes, hat } = character.parts;
+      expect(SKIN_TINTS).toContain(body!.tint);
+      if (hair) expect(HAIR_TINTS).toContain(hair.tint);
+      expect(
+        OUTFITS.some(
+          (outfit) =>
+            outfit.top.includes(top!.tint) &&
+            outfit.bottom.includes(bottom!.tint) &&
+            outfit.shoes.includes(shoes!.tint) &&
+            (!hat || outfit.hat.includes(hat.tint)),
+        ),
+      ).toBe(true);
+    }
+  });
+
+  it("never puts a hat on hair too big for it", () => {
+    const random = createRandom(5);
+    for (let index = 0; index < 300; index++) {
+      const { hair, hat } = pickCharacter(manifest, random).parts;
+      if (hat) expect(["afro", "bun", "spiky"]).not.toContain(hair?.variant);
     }
   });
 

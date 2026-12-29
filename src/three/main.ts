@@ -8,35 +8,33 @@ import { facingYaw } from "../core/directions";
 import { element, mountCrowdControls, showError } from "../crowd/controls";
 import { MAX_STEP_SECONDS, planCrowd, WANDER } from "../crowd/plan";
 import { LEVEL_COUNT, levelHeight, stepWander, toGrid, type Wanderer } from "../phaser/crowd";
-import { poseJoints } from "../scene/animation";
+import { strideLength } from "../scene/animation";
 import { createLitScene } from "../scene/capture";
-import type { Rig } from "../scene/rig";
-import { proceduralProvider } from "../scene/parts/procedural";
-import { RigFactory } from "./bake";
-import { skirtFrame } from "./skirts";
+import { CharacterFactory } from "../scene/character";
+import { PoseLibrary } from "./poses";
 import { buildLevels } from "./levels";
 import { outfitFor } from "./outfit";
-import { blendPose, clip, groundHeight, headingYaw, strideLength, turnToward } from "./walker";
+import { clip, groundHeight, headingYaw, turnToward } from "./walker";
 import { screenToWorld, unitsPerGrid, UNITS_PER_Z } from "./world";
 
 const MAX_THREE_CROWD = 500;
+// Coarser than the sheets: a crowd character is only a few dozen pixels tall.
+const CROWD_VOXEL = 0.026;
 const FIELD_OF_VIEW = 30;
 const ISOMETRIC_YAW = Math.PI / 4;
 
 const TURN_SPEED = 3 * Math.PI;
 const IDLE = clip("idle");
-const WALK = clip("walk");
 
 interface Walker {
   object: Group;
-  rig: Rig;
+  show: (clip: string, cycle: number) => void;
   wanderer: Wanderer;
   random: Random;
   phase: number;
   stride: number;
   walking: boolean;
   cycle: number;
-  fitSkirts: (key: string) => void;
 }
 
 function place(walker: Walker): void {
@@ -68,8 +66,7 @@ function advance(walker: Walker, seconds: number): void {
     walker.cycle += (seconds * IDLE.fps) / IDLE.poses.length;
   }
   const cycle = walker.cycle + walker.phase;
-  poseJoints(walker.rig, blendPose((walking ? WALK : IDLE).poses, cycle));
-  walker.fitSkirts(`${walking ? "walk" : "idle"}:${skirtFrame(cycle)}`);
+  walker.show(walking ? "walk" : "idle", cycle);
 }
 
 function frameDistance(aspect: number): number {
@@ -117,32 +114,33 @@ function start(): void {
 
   let crowd = new Group();
   let walkers: Walker[] = [];
-  let factory = new RigFactory(proceduralProvider, DEFAULT_CAPTURE_CONFIG.seed);
+  let factory = new CharacterFactory(DEFAULT_CAPTURE_CONFIG.seed, CROWD_VOXEL);
+  const poses = new PoseLibrary();
   scene.add(crowd);
 
   const spawn = (seed: number, size: number): void => {
     scene.remove(crowd);
     factory.dispose();
-    factory = new RigFactory(proceduralProvider, DEFAULT_CAPTURE_CONFIG.seed);
+    poses.dispose();
+    factory = new CharacterFactory(DEFAULT_CAPTURE_CONFIG.seed, CROWD_VOXEL);
     crowd = new Group();
     walkers = planCrowd(seed, size, (random) =>
       outfitFor(PART_CATALOG, pickCatalogCharacter(PART_CATALOG, random)),
     ).map(({ look, wanderer, random, phase }) => {
-      const { rig, fitSkirts } = factory.build(look.body, look.parts);
+      const rig = factory.dress(look.body, look.parts);
       const object = new Group();
       object.add(rig.root);
       object.rotation.y = facingYaw(wanderer.direction);
       crowd.add(object);
       const walker: Walker = {
         object,
-        rig,
+        show: poses.adopt(rig),
         wanderer,
         random,
         phase,
         stride: strideLength(rig.shape),
         walking: false,
         cycle: 0,
-        fitSkirts,
       };
       advance(walker, 0);
       return walker;

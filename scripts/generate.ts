@@ -10,6 +10,7 @@ import { planSheets, validateCatalog } from "../src/core/parts";
 import { CLIPS, sheetFrames } from "../src/scene/animation";
 import type { RenderSheetRequest } from "../src/scene/api";
 
+const PAGES = 4;
 const OUT_DIR = resolve(process.argv[2] ?? "out");
 
 function decodePngDataUrl(dataUrl: string): Buffer {
@@ -22,7 +23,7 @@ async function main(): Promise<void> {
   validateCatalog(PART_CATALOG, DEFAULT_CAPTURE_CONFIG.directions);
   const jobs = planSheets(PART_CATALOG);
   const { poses, animations } = sheetFrames(CLIPS);
-  const layout = computeSheetLayout(DEFAULT_CAPTURE_CONFIG.frameSize, DEFAULT_CAPTURE_CONFIG.directions, poses.length);
+  const layout = computeSheetLayout(DEFAULT_CAPTURE_CONFIG.frameSize, DEFAULT_CAPTURE_CONFIG.directions, poses.length * 2);
   const manifest = buildManifest({ config: DEFAULT_CAPTURE_CONFIG, layout, animations, catalog: PART_CATALOG });
 
   const server = await createServer({ logLevel: "error", server: { port: 0, strictPort: false } });
@@ -32,26 +33,24 @@ async function main(): Promise<void> {
 
   const browser = await chromium.launch({
     headless: true,
-    args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+    args: process.platform === "darwin" ? ["--use-angle=metal"] : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
   });
   try {
-    const page = await browser.newPage();
-    page.on("pageerror", (error) => console.error(error));
-    await page.goto(url);
-    await page.waitForFunction(() => window.spritesheet !== undefined);
-
-    for (const job of jobs) {
-      const request: RenderSheetRequest = {
-        config: DEFAULT_CAPTURE_CONFIG,
-        poses,
-        body: job.body,
-        part: job.part,
-      };
-      const dataUrl = await page.evaluate((req) => window.spritesheet!.renderSheet(req), request);
-      const path = resolve(OUT_DIR, job.file);
-      await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, decodePngDataUrl(dataUrl));
-    }
+    const queue = [...jobs];
+    const work = async (): Promise<void> => {
+      const page = await browser.newPage();
+      page.on("pageerror", (error) => console.error(error));
+      await page.goto(url);
+      await page.waitForFunction(() => window.spritesheet !== undefined);
+      for (let job = queue.shift(); job; job = queue.shift()) {
+        const request: RenderSheetRequest = { config: DEFAULT_CAPTURE_CONFIG, poses, body: job.body, part: job.part };
+        const dataUrl = await page.evaluate((req) => window.spritesheet!.renderSheet(req), request);
+        const path = resolve(OUT_DIR, job.file);
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, decodePngDataUrl(dataUrl));
+      }
+    };
+    await Promise.all(Array.from({ length: PAGES }, work));
 
     await writeFile(resolve(OUT_DIR, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
     console.log(`Wrote ${jobs.length} sheets and manifest.json to ${OUT_DIR}`);

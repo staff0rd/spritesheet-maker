@@ -20,7 +20,7 @@ interface ManifestAnimation {
 }
 
 export interface Manifest {
-  version: 1;
+  version: 2;
   seed: number;
   frameSize: Size;
   anchor: Point;
@@ -28,6 +28,8 @@ export interface Manifest {
   directions: Direction[];
   directionRows: Record<string, number>;
   animations: Record<string, ManifestAnimation>;
+  /** Added to a frame index to get its outline and shadow, drawn untinted beneath every layer. */
+  outlineOffset: number;
   baseCategory: CategoryId;
   categories: Partial<Record<CategoryId, ManifestCategory>>;
   drawOrder: Partial<Record<Direction, CategoryId[]>>;
@@ -41,11 +43,12 @@ interface ManifestInput {
 }
 
 export function buildManifest({ config, layout, animations, catalog }: ManifestInput): Manifest {
+  const outlineOffset = layout.columns / 2;
   for (const [name, animation] of Object.entries(animations)) {
     if (!(animation.fps > 0)) throw new Error(`Animation "${name}" must have a positive fps`);
     for (const frame of animation.frames) {
-      if (!Number.isInteger(frame) || frame < 0 || frame >= layout.columns) {
-        throw new Error(`Animation "${name}" references frame ${frame} outside 0..${layout.columns - 1}`);
+      if (!Number.isInteger(frame) || frame < 0 || frame >= outlineOffset) {
+        throw new Error(`Animation "${name}" references frame ${frame} outside 0..${outlineOffset - 1}`);
       }
     }
   }
@@ -55,7 +58,7 @@ export function buildManifest({ config, layout, animations, catalog }: ManifestI
   const bodyIds = base.variants.map((variant) => variant.id);
 
   return {
-    version: 1,
+    version: 2,
     seed: config.seed,
     frameSize: { ...layout.frameSize },
     anchor: { ...config.anchor },
@@ -65,6 +68,7 @@ export function buildManifest({ config, layout, animations, catalog }: ManifestI
     animations: Object.fromEntries(
       Object.entries(animations).map(([name, { frames, fps }]) => [name, { frames: [...frames], fps }]),
     ),
+    outlineOffset,
     baseCategory: catalog.baseCategory,
     categories: Object.fromEntries(
       catalog.categories.map((category) => [
