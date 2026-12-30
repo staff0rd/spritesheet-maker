@@ -7,6 +7,7 @@ Sculpts chunky 3D characters in code, poses them with a skinned skeleton in thre
 - `pnpm generate [outDir]` — starts a Vite server, renders every part sheet in headless Chromium (Playwright, on the GPU on macOS and in software elsewhere) and writes them plus `manifest.json` to `out/` (or `outDir`).
 - `pnpm dev` — opens the scene page in a browser and shows every rendered sheet.
 - `pnpm dev` then open `/preview.html` — composites a reseedable grid of 120 random characters from `out/manifest.json` (or `?manifest=<url>`), picking a variant per category, skin and hair tints, and one coordinated outfit of cloth tints from `src/core/compose.ts`, stacked in the manifest draw order.
+- `pnpm dev` then open `/three.html` — a live 3-D crowd. Pause it, reverse it or change its speed, and click a character to inspect it alone, in the same pose, and copy its ID.
 - `assist verify` — typecheck, lint, knip and tests.
 
 If Playwright's Chromium is missing, run `pnpm exec playwright install chromium`.
@@ -16,6 +17,10 @@ If Playwright's Chromium is missing, run `pnpm exec playwright install chromium`
 - Categories and variants are listed in `src/core/catalog.ts`: `body` (skin), `hair` (hair), `top`, `bottom`, `shoes`, `hat` (cloth). `hair` and `hat` are optional.
 - Each variant names a procedural `kind` plus params. Kinds are defined in `src/scene/parts/` as signed distance fields: shapes blend into one surface, and clothes are inflated, trimmed copies of the body beneath. `src/scene/sculpt/mesher.ts` turns a field into a mesh, and each piece says which bones it follows. Adding a variant with an existing kind only needs a catalog entry; a new shape needs a new `definePart` definition.
 - Seeded randomness (e.g. spike placement) comes from `CaptureConfig.seed`, hashed per part, so output is deterministic.
+
+## Character IDs
+
+A character ID spells out the whole makeup: `<variant>.<tint hex>` for each category in catalog order (`body`, `hair`, `top`, `bottom`, `shoes`, `hat`), joined by `_`, with `none` for a missing optional part. For example, `slim.f7d9c4_long.2a2220_tshirt.c8553d_trousers.3a4a66_boots.5b3d2b_none`. `src/core/characterId.ts` writes and parses them; the shapes come from the catalog, so an ID looks the same until its variants are changed.
 
 ## Sheets
 

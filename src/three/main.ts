@@ -1,139 +1,44 @@
 import { Color, Group, MathUtils, PerspectiveCamera, WebGLRenderer } from "three";
-import type { Random } from "../core/random";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { PART_CATALOG } from "../core/catalog";
+import { characterId, parseCharacterId } from "../core/characterId";
 import { pickCatalogCharacter } from "../core/compose";
 import { DEFAULT_CAPTURE_CONFIG } from "../core/config";
-import { facingYaw } from "../core/directions";
 import { element, mountCrowdControls, showError } from "../crowd/controls";
 import { MAX_STEP_SECONDS, planCrowd } from "../crowd/plan";
-import { facingFor, LEVEL_COUNT, levelHeight, stepWander, toGrid, type Wanderer } from "../phaser/crowd";
-import { findClip, strideLength } from "../scene/animation";
+import { LEVEL_COUNT, levelHeight } from "../phaser/crowd";
+import { strideLength } from "../scene/animation";
 import { createLitScene } from "../scene/capture";
 import { CharacterFactory } from "../scene/character";
-import { PoseLibrary } from "./poses";
+import type { BodyShape } from "../scene/rig";
 import { buildFurniture } from "./furniture";
+import { Highlight, HIGHLIGHT_LAYER } from "./highlight";
 import { buildLevels } from "./levels";
 import { outfitFor } from "./outfit";
-import {
-  ARRIVE_SECONDS,
-  headingAt,
-  TUCKED_CHAIR,
-  routeToSeat,
-  type Seat,
-  SEATED_WANDER,
-  seatPoint,
-  seats,
-  stayFor,
-  visitMoment,
-} from "./seating";
-import { groundHeight, headingYaw, turnToward } from "./walker";
-import { screenToWorld, unitsPerGrid, UNITS_PER_Z } from "./world";
+import { Picker } from "./picker";
+import { mountPlayback } from "./playback";
+import { PoseLibrary } from "./poses";
+import { mountPreviewPane } from "./previewPane";
+import { SEATED_WANDER, seats, TUCKED_CHAIR } from "./seating";
+import { blendChair, blendWalker, type ShownPose, startCrowd, stepCrowd, type WalkerState } from "./simulation";
+import { Timeline } from "./timeline";
+import { unitsPerGrid, UNITS_PER_Z } from "./world";
 
 const MAX_THREE_CROWD = 500;
 // Coarser than the sheets: a crowd character is only a few dozen pixels tall.
 const CROWD_VOXEL = 0.026;
 const FIELD_OF_VIEW = 30;
 const ISOMETRIC_YAW = Math.PI / 4;
-
-const TURN_SPEED = 3 * Math.PI;
+const TICKS_PER_SECOND = 60;
+const OUTLINE_PIXELS = 2.5;
+const CLICK_SLOP_PIXELS = 4;
 const { floor: FLOOR } = SEATED_WANDER;
-const IDLE = findClip("idle");
-const SIT_CHANCE = 0.35;
-const STARTS_SEATED = 0.6;
 
-interface Walker {
+interface Actor {
+  id: string;
   object: Group;
   show: (clip: string, cycle: number) => void;
-  wanderer: Wanderer;
-  random: Random;
-  phase: number;
-  stride: number;
-  walking: boolean;
-  cycle: number;
-  seat?: Seat;
-  visit?: { elapsed: number; stay: number };
-}
-
-interface Room {
-  seats: readonly Seat[];
-  taken: Set<Seat>;
-  placeChair: (seat: Seat, out: number) => void;
-}
-
-function claimSeat(walker: Walker, { seats, taken }: Room): void {
-  const { wanderer, random } = walker;
-  const free = seats.filter((seat) => !taken.has(seat));
-  const found = routeToSeat(FLOOR, wanderer, free, random);
-  if (!found) return;
-  const [target, ...route] = found.route;
-  const direction = facingFor(target.x - wanderer.x, target.y - wanderer.y) ?? wanderer.direction;
-  walker.wanderer = { ...wanderer, pause: 0, target, route, direction };
-  walker.seat = found.seat;
-  taken.add(found.seat);
-}
-
-function startVisit(walker: Walker, stay: number, elapsed = 0): void {
-  walker.visit = { elapsed, stay };
-  walker.cycle = 0;
-  walker.walking = false;
-}
-
-function advanceVisit(walker: Walker, seat: Seat, visit: { elapsed: number; stay: number }, seconds: number, room: Room): void {
-  visit.elapsed += seconds;
-  const moment = visitMoment(visit.elapsed, visit.stay);
-  if (!moment) {
-    room.placeChair(seat, TUCKED_CHAIR);
-    room.taken.delete(seat);
-    walker.visit = undefined;
-    walker.seat = undefined;
-    walker.cycle = 0;
-    walker.wanderer = { ...walker.wanderer, ...seat.approach, pause: SEATED_WANDER.minPause };
-    place(walker);
-    return;
-  }
-  const { object } = walker;
-  const { x, z } = seatPoint(seat, moment.feet);
-  object.position.set(x, 0, z);
-  room.placeChair(seat, moment.chair);
-  object.rotation.y = turnToward(object.rotation.y, headingAt(seat, moment.heading), TURN_SPEED * seconds);
-  walker.show(moment.clip, moment.walked === undefined ? moment.cycle : moment.walked / walker.stride);
-}
-
-function place(walker: Walker): void {
-  const { wanderer, object } = walker;
-  const { x, z } = screenToWorld(FLOOR, wanderer);
-  object.position.set(x, groundHeight(toGrid(FLOOR, wanderer), wanderer.z) * UNITS_PER_Z, z);
-}
-
-function advance(walker: Walker, seconds: number, room: Room): void {
-  if (walker.seat && walker.visit) return advanceVisit(walker, walker.seat, walker.visit, seconds, room);
-  const { pause, level } = walker.wanderer;
-  if (pause > 0 && pause <= seconds && level === 0 && walker.random() < SIT_CHANCE) claimSeat(walker, room);
-  const before = walker.wanderer;
-  const wanderer = stepWander(before, seconds, walker.random, SEATED_WANDER);
-  walker.wanderer = wanderer;
-  place(walker);
-  if (walker.seat && wanderer.pause > 0) return startVisit(walker, stayFor(walker.random));
-
-  const walking = wanderer.pause <= 0;
-  if (walking !== walker.walking) {
-    walker.walking = walking;
-    walker.cycle = 0;
-  }
-  if (walking) {
-    const heading = headingYaw(FLOOR, wanderer, wanderer.target);
-    if (heading !== undefined) {
-      walker.object.rotation.y = turnToward(walker.object.rotation.y, heading, TURN_SPEED * seconds);
-    }
-    const from = screenToWorld(FLOOR, before);
-    const to = screenToWorld(FLOOR, wanderer);
-    walker.cycle += Math.hypot(to.x - from.x, to.z - from.z) / walker.stride;
-  } else {
-    walker.cycle += (seconds * IDLE.fps) / IDLE.poses.length;
-  }
-  const cycle = walker.cycle + walker.phase;
-  walker.show(walking ? "walk" : "idle", cycle);
+  shape: BodyShape;
 }
 
 function frameDistance(aspect: number): number {
@@ -151,15 +56,15 @@ function start(): void {
   scene.add(buildLevels(FLOOR));
   const allSeats = seats(FLOOR);
   const { group: furniture, placeChair } = buildFurniture(FLOOR, allSeats);
-  const room: Room = { seats: allSeats, taken: new Set(), placeChair };
   scene.add(furniture);
 
-  const renderer = new WebGLRenderer({ antialias: true });
+  const renderer = new WebGLRenderer({ antialias: true, stencil: true });
   renderer.setPixelRatio(window.devicePixelRatio);
   renderer.domElement.style.display = "block";
   stage.append(renderer.domElement);
 
   const camera = new PerspectiveCamera(FIELD_OF_VIEW, 1, 0.5, 1000);
+  camera.layers.enable(HIGHLIGHT_LAYER);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.set(0, (levelHeight(LEVEL_COUNT - 1) * UNITS_PER_Z) / 3, 0);
   controls.screenSpacePanning = true;
@@ -183,56 +88,130 @@ function start(): void {
   );
   controls.update();
 
-  let crowd = new Group();
-  let walkers: Walker[] = [];
-  let factory = new CharacterFactory(DEFAULT_CAPTURE_CONFIG.seed, CROWD_VOXEL);
   const poses = new PoseLibrary();
-  scene.add(crowd);
+  const picker = new Picker(renderer);
+  const hover = new Highlight(0xffffff, 1);
+  const selection = new Highlight(0xffc83d, 2);
+  const playback = mountPlayback();
+  let factory = new CharacterFactory(DEFAULT_CAPTURE_CONFIG.seed, CROWD_VOXEL);
+  let crowd = new Group();
+  let actors: Actor[] = [];
+  let timeline = new Timeline<WalkerState[]>([], (states) => states);
+  let ticks = 0;
+  let crowdSeed = 0;
+  let hovered: Actor | undefined;
+  let selected: Actor | undefined;
+  const pane = mountPreviewPane(() => {
+    selected = undefined;
+  });
+
+  /** Built from nothing but the id, so what is shown is what the id says. */
+  const createActor = (id: string): Actor => {
+    const { body, parts } = outfitFor(PART_CATALOG, parseCharacterId(PART_CATALOG, id));
+    const rig = factory.dress(body, parts);
+    const object = new Group();
+    object.add(rig.root);
+    return { id, object, show: poses.adopt(rig), shape: rig.shape };
+  };
+
+  const select = (actor: Actor | undefined): void => {
+    if (!actor) return pane.close();
+    selected = actor;
+    const { id, object, show } = createActor(actor.id);
+    pane.open({ id, object, show, title: `Seed ${crowdSeed} · character ${actors.indexOf(actor) + 1}` });
+  };
 
   const spawn = (seed: number, size: number): void => {
+    pane.close();
+    hovered = undefined;
+    hover.show(undefined);
+    selection.show(undefined);
     scene.remove(crowd);
     factory.dispose();
     poses.dispose();
-    room.taken.clear();
-    for (const seat of allSeats) placeChair(seat, TUCKED_CHAIR);
     factory = new CharacterFactory(DEFAULT_CAPTURE_CONFIG.seed, CROWD_VOXEL);
     crowd = new Group();
-    walkers = planCrowd(
+    crowdSeed = seed;
+    const members = planCrowd(
       seed,
       size,
-      (random) => outfitFor(PART_CATALOG, pickCatalogCharacter(PART_CATALOG, random)),
+      (random) => characterId(PART_CATALOG, pickCatalogCharacter(PART_CATALOG, random)),
       SEATED_WANDER,
-    ).map(({ look, wanderer, random, phase }) => {
-      const rig = factory.dress(look.body, look.parts);
-      const object = new Group();
-      object.add(rig.root);
-      object.rotation.y = facingYaw(wanderer.direction);
-      crowd.add(object);
-      const walker: Walker = {
-        object,
-        show: poses.adopt(rig),
-        wanderer,
-        random,
-        phase,
-        stride: strideLength(rig.shape),
-        walking: false,
-        cycle: 0,
-      };
-      return walker;
-    });
-    const onGround = walkers.filter(({ wanderer }) => wanderer.level === 0);
-    for (const seat of allSeats) {
-      const walker = onGround.pop();
-      if (!walker) break;
-      if (walker.random() >= STARTS_SEATED) continue;
-      walker.seat = seat;
-      walker.object.rotation.y = seat.yaw;
-      room.taken.add(seat);
-      const stay = stayFor(walker.random);
-      startVisit(walker, stay, ARRIVE_SECONDS + walker.random() * stay);
-    }
-    for (const walker of walkers) advance(walker, 0, room);
+    );
+    actors = members.map(({ look }) => createActor(look));
+    for (const { object } of actors) crowd.add(object);
+    const starting = members.map((member, index) => ({ ...member, stride: strideLength(actors[index].shape) }));
+    timeline = new Timeline(startCrowd(starting, allSeats), (states) => stepCrowd(states, 1 / TICKS_PER_SECOND, allSeats));
+    ticks = 0;
     scene.add(crowd);
+    picker.track(scene, actors.map(({ object }) => object));
+  };
+
+  const pose = (): ShownPose | undefined => {
+    const { from, to, blend } = timeline.at(ticks);
+    let selectedPose: ShownPose | undefined;
+    for (const seat of allSeats) placeChair(seat, TUCKED_CHAIR);
+    for (const [index, actor] of actors.entries()) {
+      const { position, yaw, pose } = blendWalker(from[index], to[index], blend);
+      actor.object.position.set(position.x, position.y, position.z);
+      actor.object.rotation.y = yaw;
+      actor.show(pose.clip, pose.cycle);
+      if (actor === selected) selectedPose = pose;
+      const chair = blendChair(from[index], to[index], blend);
+      if (chair) placeChair(chair.seat, chair.out);
+    }
+    return selectedPose;
+  };
+
+  const actorAt = async (x: number, y: number): Promise<Actor | undefined> => {
+    const among = actors;
+    const index = await picker.pick(scene, camera, x, y);
+    return among === actors && index !== undefined ? actors[index] : undefined;
+  };
+
+  const canvas = renderer.domElement;
+  let pointer: { x: number; y: number } | undefined;
+  let pressed: { x: number; y: number } | undefined;
+  let picking = false;
+  const refreshHover = (): void => {
+    if (!pointer || pressed) {
+      hovered = undefined;
+      return;
+    }
+    if (picking) return;
+    picking = true;
+    actorAt(pointer.x, pointer.y)
+      .then((actor) => {
+        hovered = pointer && !pressed ? actor : undefined;
+      })
+      .catch(showError)
+      .finally(() => {
+        picking = false;
+      });
+  };
+  canvas.addEventListener("pointermove", ({ offsetX: x, offsetY: y }) => {
+    pointer = { x, y };
+  });
+  canvas.addEventListener("pointerleave", () => {
+    pointer = undefined;
+  });
+  canvas.addEventListener("pointerdown", ({ offsetX: x, offsetY: y, button }) => {
+    pressed = button === 0 ? { x, y } : { x: Infinity, y: Infinity };
+  });
+  canvas.addEventListener("pointercancel", () => {
+    pressed = undefined;
+  });
+  canvas.addEventListener("pointerup", ({ offsetX: x, offsetY: y }) => {
+    const clicked = pressed && Math.hypot(x - pressed.x, y - pressed.y) <= CLICK_SLOP_PIXELS;
+    pressed = undefined;
+    if (clicked) actorAt(x, y).then(select).catch(showError);
+  });
+
+  const outline = (highlight: Highlight, actor: Actor | undefined): void => {
+    highlight.show(actor?.object);
+    if (!actor) return;
+    const pixel = (2 * Math.tan(MathUtils.degToRad(FIELD_OF_VIEW / 2))) / Math.max(1, stage.clientHeight);
+    highlight.update(OUTLINE_PIXELS * pixel * camera.position.distanceTo(actor.object.position));
   };
 
   let frames = 0;
@@ -242,7 +221,9 @@ function start(): void {
   renderer.setAnimationLoop((time) => {
     const seconds = Math.min((time - last) / 1000, MAX_STEP_SECONDS);
     last = time;
-    for (const walker of walkers) advance(walker, seconds, room);
+    ticks = Math.max(0, ticks + playback.advance(seconds) * TICKS_PER_SECOND);
+    playback.showTime(ticks / TICKS_PER_SECOND);
+    const selectedPose = pose();
     frames++;
     if (time - since >= 500) {
       fps = (frames * 1000) / (time - since);
@@ -250,7 +231,12 @@ function start(): void {
       since = time;
     }
     controls.update();
+    refreshHover();
+    canvas.style.cursor = hovered ? "pointer" : "";
+    outline(selection, selected);
+    outline(hover, hovered === selected ? undefined : hovered);
     renderer.render(scene, camera);
+    if (selectedPose) pane.render(selectedPose);
   });
 
   mountCrowdControls({ max: MAX_THREE_CROWD, spawn, fps: () => fps });

@@ -27,10 +27,61 @@
       a {
         color: #9cf;
       }
+      button[aria-pressed="true"] {
+        background: #9cf;
+        color: #123;
+      }
       #stage {
+        position: relative;
         flex: 1;
         min-height: 0;
         overflow: hidden;
+      }
+      #preview {
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        box-sizing: border-box;
+        width: 320px;
+        max-width: calc(100% - 24px);
+        max-height: calc(100% - 24px);
+        overflow: auto;
+        padding: 12px;
+        background: #1f2227;
+        border: 1px solid #4a4f58;
+        border-radius: 8px;
+      }
+      #preview header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+      }
+      #preview-view {
+        height: 340px;
+        margin: 8px 0;
+      }
+      #preview table {
+        width: 100%;
+        margin: 8px 0;
+        border-collapse: collapse;
+      }
+      #preview td {
+        padding: 2px 0;
+      }
+      #preview code {
+        display: block;
+        margin-bottom: 8px;
+        overflow-wrap: anywhere;
+        user-select: all;
+      }
+      .swatch {
+        display: inline-block;
+        width: 12px;
+        height: 12px;
+        margin-right: 6px;
+        border: 1px solid #888;
+        vertical-align: -2px;
       }
     </style>
   </head>
@@ -46,10 +97,36 @@
         <input id="count" type="range" min="50" max="500" step="50" />
         <output id="count-label" style="font-variant-numeric: tabular-nums"></output>
       </label>
+      <button id="reverse" type="button" aria-pressed="false">◀ Reverse</button>
+      <button id="pause" type="button" style="width: 72px">⏸ Pause</button>
+      <label>
+        Speed
+        <select id="speed">
+          <option value="0.1">0.1×</option>
+          <option value="0.25">0.25×</option>
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+          <option value="4">4×</option>
+        </select>
+      </label>
+      <output id="time" style="font-variant-numeric: tabular-nums"></output>
       <span id="status"></span>
       <span id="fps" style="font-variant-numeric: tabular-nums"></span>
     </form>
-    <div id="stage"></div>
+    <div id="stage">
+      <aside id="preview" aria-labelledby="preview-title" hidden>
+        <header>
+          <strong id="preview-title"></strong>
+          <button id="preview-close" type="button" aria-label="Close preview">✕</button>
+        </header>
+        <div id="preview-view"></div>
+        <div>Pose: <span id="preview-pose" style="font-variant-numeric: tabular-nums"></span></div>
+        <table id="preview-makeup"></table>
+        <code id="preview-id"></code>
+        <button id="preview-copy" type="button">Copy ID</button>
+      </aside>
+    </div>
     <script type="module" src="/src/three/main.ts"></script>
   </body>
 </html>

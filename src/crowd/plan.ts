@@ -1,5 +1,5 @@
 import { DIRECTIONS } from "../core/directions";
-import { createRandom, hashString, type Random } from "../core/random";
+import { createRandom, hashString, type Random, type ResumableRandom } from "../core/random";
 import { levelHeight, levelPoint, pickLevel, type WanderConfig, type Wanderer } from "../phaser/crowd";
 
 export const WANDER: WanderConfig = {
@@ -29,7 +29,7 @@ export const COLORS = {
 export interface CrowdMember<Look> {
   look: Look;
   wanderer: Wanderer;
-  random: Random;
+  random: ResumableRandom;
   phase: number;
 }
 
