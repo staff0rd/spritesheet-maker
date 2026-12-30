@@ -7,7 +7,7 @@ Sculpts chunky 3D characters in code, poses them with a skinned skeleton in thre
 - `pnpm generate [outDir]` — starts a Vite server, renders every part sheet in headless Chromium (Playwright, on the GPU on macOS and in software elsewhere) and writes them plus `manifest.json` to `out/` (or `outDir`).
 - `pnpm dev` — opens the scene page in a browser and shows every rendered sheet.
 - `pnpm dev` then open `/preview.html` — composites a reseedable grid of 120 random characters from `out/manifest.json` (or `?manifest=<url>`), picking a variant per category, skin and hair tints, and one coordinated outfit of cloth tints from `src/core/compose.ts`, stacked in the manifest draw order.
-- `pnpm dev` then open `/three.html` — a live 3-D crowd. Pause it, reverse it or change its speed, and click a character to inspect it alone, in the same pose, and copy its ID.
+- `pnpm dev` then open `/three.html` — a live 3-D crowd, who step round each other, queue on the stairs and never overlap. Pause it, reverse it or change its speed, and click a character to inspect it alone, in the same pose, and copy its ID.
 - `assist verify` — typecheck, lint, knip and tests.
 
 If Playwright's Chromium is missing, run `pnpm exec playwright install chromium`.

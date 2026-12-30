@@ -31,7 +31,6 @@ export const TUCKED_CHAIR = CHAIR_AT + PULL - HAUL_DISTANCE;
 const BEHIND_CHAIR = CHAIR.depth / 2 + CHAIR.back / 2 + 0.31;
 const GRIP_AT = TUCKED_CHAIR + BEHIND_CHAIR;
 const APPROACH_AT = CHAIR_AT + PULL + BEHIND_CHAIR;
-const CLEARANCE = 0.25;
 
 /** Distances from the table's centre: out along the chair's side, and across it towards the side people walk round. */
 interface Spot {
@@ -76,18 +75,10 @@ export function seats(floor: Floor): Seat[] {
   );
 }
 
+/** Each table with all its chairs, and the space people using them need to get in and out. */
 function furniture(floor: Floor): GridBox[] {
-  const scale = unitsPerGrid(floor);
-  const table = (TABLE_HALF + CLEARANCE) / scale;
-  const reach = (APPROACH_AT - 0.05) / scale;
-  const width = (CHAIR.width / 2 + CLEARANCE) / scale;
-  return TABLES.flatMap(({ u, v }) =>
-    [
-      [table, table],
-      [reach, width],
-      [width, reach],
-    ].map(([du, dv]) => ({ u0: u - du, u1: u + du, v0: v - dv, v1: v + dv })),
-  );
+  const reach = (APPROACH_AT - 0.05) / unitsPerGrid(floor);
+  return TABLES.map(({ u, v }) => ({ u0: u - reach, u1: u + reach, v0: v - reach, v1: v + reach }));
 }
 
 export const SEATED_WANDER = { ...WANDER, floor: { ...WANDER.floor, furniture: furniture(WANDER.floor) } };

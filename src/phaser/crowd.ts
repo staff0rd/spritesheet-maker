@@ -147,7 +147,15 @@ export function pillarDepth(floor: Floor, level: number, { u1, v1 }: GridBox): n
   return depthFor(level, toScreen(floor, { u: u1, v: v1 }).y);
 }
 
+const knownObstacles = new WeakMap<Floor, GridBox[][]>();
+
 function obstacles(floor: Floor, level: number): GridBox[] {
+  const levels = knownObstacles.get(floor) ?? Array.from({ length: LEVEL_COUNT }, (_, each) => findObstacles(floor, each));
+  knownObstacles.set(floor, levels);
+  return levels[level];
+}
+
+function findObstacles(floor: Floor, level: number): GridBox[] {
   const blocked = pillars(level).map(({ u0, u1, v0, v1 }) => ({
     u0: u0 - PILLAR_CLEARANCE,
     u1: u1 + PILLAR_CLEARANCE,
@@ -281,6 +289,8 @@ export interface Waypoint extends Point {
 }
 
 const STAIR_DOOR = 0.01;
+/** How far each direction keeps from the middle of a flight, so people going up and down pass each other. */
+const STAIR_LANE = 0.023;
 export const LEVEL_CHANGE_CHANCE = 0.05;
 
 export function flightRoute(floor: Floor, level: number, up: boolean): Waypoint[] {
@@ -288,13 +298,17 @@ export function flightRoute(floor: Floor, level: number, up: boolean): Waypoint[
   const door = back - STAIR_DOOR;
   const base = levelHeight(level);
   const landing = base + FLOOR_HEIGHT / 2;
+  const lane = up ? STAIR_LANE : -STAIR_LANE;
+  const lower = width / 4 + lane;
+  const upper = (3 * width) / 4 - lane;
+  const across = (turn + front) / 2 - lane;
   const points: [GridPoint, number, number, number][] = [
-    [{ u: width / 4, v: door }, base, level, level],
-    [{ u: width / 4, v: turn }, landing, level, level],
-    [{ u: width / 4, v: (turn + front) / 2 }, landing, level, level],
-    [{ u: (3 * width) / 4, v: (turn + front) / 2 }, landing, level, level],
-    [{ u: (3 * width) / 4, v: turn }, landing, level + 1, level],
-    [{ u: (3 * width) / 4, v: door }, base + FLOOR_HEIGHT, level + 1, level + 1],
+    [{ u: lower, v: door }, base, level, level],
+    [{ u: lower, v: turn }, landing, level, level],
+    [{ u: lower, v: across }, landing, level, level],
+    [{ u: upper, v: across }, landing, level, level],
+    [{ u: upper, v: turn }, landing, level + 1, level],
+    [{ u: upper, v: door }, base + FLOOR_HEIGHT, level + 1, level + 1],
   ];
   const ordered = up ? points : [...points].reverse();
   return ordered.map(([grid, z, upLevel, downLevel]) => ({

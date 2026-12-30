@@ -358,10 +358,14 @@ describe("flightRoute", () => {
     expect(facings(route)).toEqual(["SW", "SW", "SE", "NE", "NE"]);
   });
 
-  it("walks the same points back down, dropping a level on reaching the landing", () => {
+  it("comes back down beside the way up, dropping a level on reaching the landing", () => {
     const up = flightRoute(config.floor, 0, true);
     const down = flightRoute(config.floor, 0, false);
-    expect(down.map(({ x, y, z }) => ({ x, y, z }))).toEqual([...up].reverse().map(({ x, y, z }) => ({ x, y, z })));
+    expect(down.map(({ z }) => z)).toEqual([...up].reverse().map(({ z }) => z));
+    [...up].reverse().forEach((point, index) => {
+      const [climbing, descending] = [toGrid(config.floor, point), toGrid(config.floor, down[index])];
+      expect(Math.hypot(climbing.u - descending.u, climbing.v - descending.v)).toBeGreaterThan(STAIRWELL.width / 5);
+    });
     expect(down.map(({ level }) => level)).toEqual([1, 0, 0, 0, 0, 0]);
     expect(facings(down)).toEqual(["SW", "SW", "NW", "NE", "NE"]);
   });

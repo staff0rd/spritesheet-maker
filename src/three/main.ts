@@ -30,6 +30,8 @@ const CROWD_VOXEL = 0.026;
 const FIELD_OF_VIEW = 30;
 const ISOMETRIC_YAW = Math.PI / 4;
 const TICKS_PER_SECOND = 60;
+// Close together, so playing a big crowd in reverse never replays many costly steps in one frame.
+const CHECKPOINT_TICKS = 15;
 const OUTLINE_PIXELS = 2.5;
 const CLICK_SLOP_PIXELS = 4;
 const { floor: FLOOR } = SEATED_WANDER;
@@ -141,7 +143,9 @@ function start(): void {
     actors = members.map(({ look }) => createActor(look));
     for (const { object } of actors) crowd.add(object);
     const starting = members.map((member, index) => ({ ...member, stride: strideLength(actors[index].shape) }));
-    timeline = new Timeline(startCrowd(starting, allSeats), (states) => stepCrowd(states, 1 / TICKS_PER_SECOND, allSeats));
+    timeline = new Timeline(startCrowd(starting, allSeats), (states) => stepCrowd(states, 1 / TICKS_PER_SECOND, allSeats), {
+      interval: CHECKPOINT_TICKS,
+    });
     ticks = 0;
     scene.add(crowd);
     picker.track(scene, actors.map(({ object }) => object));
