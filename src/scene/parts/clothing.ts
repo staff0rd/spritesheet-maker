@@ -28,7 +28,7 @@ function shirtField(anatomy: Anatomy, { sleeve, hem, thickness }: ShirtParams, p
 
   return (x, y, z) => {
     let d = blend(torso(x, y, z), belly(x, y, z), 0.05) - offset;
-    if (end === undefined) d = carve(d, Math.min(Math.abs(x) - 0.128 * chestWidth, 1.09 - y), 0.015);
+    if (end === undefined) d = carve(d, Math.min(Math.abs(x) - 0.128 * chestWidth, y - 1.09), 0.015);
     else d = blend(d, carve(blend(upper(x, y, z), lower(x, y, z), 0.03) - offset, downForearm(x, y, z) - end, 0.012), 0.045);
     d = carve(d, hem - y, 0.014);
     return carve(d, y - (sleeve === "none" ? 1.285 : 1.315), 0.014);
@@ -148,7 +148,7 @@ function buildShoes({ anatomy }: BuildContext, { shaft }: ShoeParams): Sculpt {
   const x0 = ankle[0];
   const top = 0.125 + shaft * (knee[1] - 0.125);
   const vamp = mirrored(taper([x0, 0.062, -0.03], [x0 + 0.012, 0.05, 0.125], 0.06, 0.055));
-  const collar = mirrored(taper([x0, 0.07, -0.018], [x0, top, -0.016], 0.054, shaft > 0 ? 0.064 * b : 0.052));
+  const collar = mirrored(taper([x0, 0.07, -0.018], [x0, top, shaft > 0 ? -0.007 : -0.016], 0.054, shaft > 0 ? 0.064 * b : 0.052));
   const sole = mirrored(taper([x0, 0.03, -0.03], [x0 + 0.012, 0.03, 0.128], 0.067, 0.063));
   const weigh: Weigh = (x, y) => {
     const shin = shaft > 0 ? smoothstep(0.1, 0.19, y) : 0;
